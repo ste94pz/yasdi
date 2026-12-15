@@ -4,7 +4,7 @@
 
 
 /* Bus driver device states */
-typedef enum {DS_OFFLINE, DS_ONLINE} TDeviceState; 
+typedef enum {DS_OFFLINE, DS_ONLINE, DS_RECONNECTING} TDeviceState;
 
 /* Flags for sending packet on Bus device */
 typedef enum 

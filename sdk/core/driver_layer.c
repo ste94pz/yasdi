@@ -163,7 +163,12 @@ void TDriverLayer_Constructor( void )
          if (FktInitYasdiModule)
          {
             //call init function of module
-            (*FktInitYasdiModule)(TDriverLayer_RegisterDevice, TSMAData_OnNewEvent );
+            if ((*FktInitYasdiModule)(TDriverLayer_RegisterDevice, TSMAData_OnNewEvent) != 0)
+            {
+               os_UnloadLibrary(NewModule->Handle);
+               os_free(NewModule);
+               continue;
+            }
             
             //YASDI_DEBUG((VERBOSE_MESSAGE, "called\n"));
 
@@ -245,6 +250,8 @@ void TDriverLayer_Destructor()
 
    //Free mutext for access to drivers...
    os_thread_MutexDestroy( &DriverAccessMutex );
+   os_thread_MutexDestroy(&DeviceBase.Mutex);
+   os_thread_MutexDestroy(&ModulList.Mutex);
 }
 
 
@@ -655,6 +662,8 @@ SHARED_FUNCTION void TDriverLayer_ReceiverThreadExecute( void * ignore )
    //check all bus driver devs...
    foreach_f(&DeviceBase, BusDriver)
    {
+      if (BusDriver->DeviceState == DS_RECONNECTING)
+         BusDriver->Open(BusDriver);
       if (BusDriver->DeviceState == DS_ONLINE)
       {
          TProtLayer_ScanInput( BusDriver );

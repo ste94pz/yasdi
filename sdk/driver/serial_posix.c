@@ -71,6 +71,7 @@
 #include "version.h"
 #include <stdio.h>
 #include <poll.h>
+#include <time.h>
 #include <errno.h>
 
 
@@ -169,7 +170,18 @@ SHARED_FUNCTION BOOL serial_open(TDevice * dev)
 
    if (dev->DeviceState == DS_ONLINE && this->fd >= 0)
       return TRUE;
-   dev->DeviceState = DS_OFFLINE;
+   BOOL retrying = dev->DeviceState == DS_RECONNECTING;
+   if (retrying)
+   {
+      struct timespec now;
+      if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return FALSE;
+      if (now.tv_sec < this->nextRetry.tv_sec ||
+          (now.tv_sec == this->nextRetry.tv_sec && now.tv_nsec < this->nextRetry.tv_nsec))
+         return FALSE;
+      this->nextRetry = now;
+      this->nextRetry.tv_sec++;
+   }
+   dev->DeviceState = retrying ? DS_RECONNECTING : DS_OFFLINE;
    if (this->fd >= 0) close(this->fd);
    this->fd = -1;
    switch (this->dBaudrate)
@@ -444,8 +456,12 @@ SHARED_FUNCTION void serial_write(TDevice * dev,
 **************************************************************************/
 BOOL serial_reopen(TDevice * dev)
 {
+   CREATE_VAR_THIS(dev, struct TSerialPosixPriv *);
    serial_release(dev);
-   return serial_open(dev);
+   dev->DeviceState = DS_RECONNECTING;
+   if (clock_gettime(CLOCK_MONOTONIC, &this->nextRetry) == 0)
+      this->nextRetry.tv_sec++;
+   return FALSE; /* polling task retries later; never replay a frame */
 }
 
 
@@ -466,6 +482,14 @@ SHARED_FUNCTION DWORD serial_read(TDevice *dev, BYTE *DestBuffer,
    ssize_t n;
    if (dev->DeviceState != DS_ONLINE || this->fd < 0 || !dBufferSize) return 0;
    if (DriverDevHandle) *DriverDevHandle = 0;
+   /* A tty with VMIN=0 can return zero without disconnecting. Poll for
+    * hangup/error explicitly so unplugged PTYs and USB adapters recover. */
+   struct pollfd pfd = {this->fd, POLLIN, 0};
+   if (poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)))
+   {
+      serial_reopen(dev);
+      return 0;
+   }
    n = read(this->fd, DestBuffer, dBufferSize);
    if (n > 0) {
       serial_trace(this, "RX", DestBuffer, (size_t)n);

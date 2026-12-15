@@ -29,7 +29,7 @@
 */
 
 //POSIX systems (Linux, Mac....)
-#if defined(__APPLE__) || defined( linux )
+#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
 #define SOCKET_ERROR -1
 #define INVALID_SOCKET -1
 #define WSAECONNRESET -1    /* gibt's nicht... */
@@ -39,7 +39,7 @@
 #define WSAGetLastError() errno
 #endif
 //for windows32 systems...
-#if defined(__WIN32__)
+#if defined(_WIN32)
 #define GET_IP_ADDR_AS_DWORD(addr) ((DWORD)addr->sin_addr.S_un.S_addr)
 #endif
 
@@ -63,7 +63,12 @@ typedef struct
 /* Private driver area */
 typedef struct
 {
-   int fd;                          /* filedestriptor of the UDP-Socket       */
+   #ifdef _WIN32
+   SOCKET fd;
+   #else
+   int fd;
+   #endif
+   /* filedestriptor of the UDP-Socket       */
    DWORD dBytesSendTotal;           /* total bytes send                       */
    struct sockaddr_in ClientAddr;   /*                                        */
    struct sockaddr_in lastRcvPkt;   /* letztes empfangenes Paket am von hier  */

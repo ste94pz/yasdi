@@ -97,7 +97,9 @@ void printIPAddress(struct sockaddr_in * addr, char * buffer, size_t buffer_size
 ***** Global Variables ***************************************************
 ***************************************************************************/
 
-TMemPool MemPoolPeerList;        // an memory pool for peer list elements
+static TMemPool MemPoolPeerList;
+static TDevice *ipInstances[2];
+static BOOL peerPoolInitialized;        // an memory pool for peer list elements
 
 
 
@@ -462,11 +464,17 @@ int ip_IoCtrl(TDevice *dev, int cmd, BYTE * params)
 **************************************************************************/
 void ip_Destroy(TDevice *dev)
 {
-   INSTANCE_POINTER(dev, struct TIPPrivate *);
-   assert( dev );
-
-   assert(me);
-   free(me);
+   INSTANCE_POINTER(dev, TIPPrivate *);
+   TPeerListEntry *entry;
+   ip_Close(dev);
+   while (ISELEMENTVALID(entry = (TPeerListEntry *)GETFIRST(&me->comPeerList)))
+   {
+      REMOVE(&entry->Node);
+      TMemPool_FreeElem(&MemPoolPeerList, entry);
+   }
+   os_thread_MutexDestroy(&me->comPeerList.Mutex);
+   os_free(me);
+   os_free(dev);
 }
 
 /**************************************************************************
@@ -571,7 +579,11 @@ TDevice * ip_Create( DWORD dUnit )
       }
 
        /* ** register this new device */
-      (*RegisterDevice) (interfaces);
+      if ((*RegisterDevice)(interfaces) != PHY_OK)
+      {
+         ip_Destroy(interfaces);
+         return NULL;
+      }
               
       #ifdef TEST_BUS_DRIVER_EVENTS
       lastCreatedDriverID = interfaces->DriverID;
@@ -579,6 +591,12 @@ TDevice * ip_Create( DWORD dUnit )
               
    }
 
+   else
+   {
+      os_free(interfaces);
+      os_free(priv);
+      return NULL;
+   }
    return interfaces;
 }
 
@@ -622,7 +640,7 @@ void ip_addNewPeer(TDevice *dev, struct sockaddr_in * addr)
 
    /* Not in list, cache it to list... */
    entry                        = TMemPool_AllocElem( &MemPoolPeerList, MP_NOFLAGS );
-   assert(entry);
+   if (!entry) return;
    entry->addr.sin_family       = AF_INET;
    entry->addr.sin_addr.s_addr  = addr->sin_addr.s_addr ; 
    entry->addr.sin_port         = addr->sin_port;
@@ -736,9 +754,9 @@ DWORD inetAddr2DriverDeviceHandle(struct sockaddr_in * addr)
 }
 
 //! on Windows system the socet API must be initialized...
-void ip_initSocketAPI( void )
+BOOL ip_initSocketAPI( void )
 {
-   #ifdef __WIN32__
+   #ifdef _WIN32
    int err;
    WORD wVersionRequested;
    WSADATA wsaData;
@@ -748,9 +766,10 @@ void ip_initSocketAPI( void )
    {
        /* Tell the user that we couldn't find a usable */
        /* WinSock DLL.                                  */
-       return;
+       return FALSE;
    }
    #endif
+   return TRUE;
 }
 
 
@@ -763,7 +782,7 @@ void ip_initSocketAPI( void )
                    ********************************************************
                    PRUESSING, 11.04.2001, 1.0, Created
 **************************************************************************/
-void ip_CreateAll( void )
+BOOL ip_CreateAll( void )
 {
    int i;
    TDevice *dev = NULL;
@@ -771,7 +790,7 @@ void ip_CreateAll( void )
    /*
    ** only on Windows Systems (init the Socket DLL)...
    */
-   ip_initSocketAPI();
+   if (!ip_initSocketAPI()) return FALSE;
    
    //init the mem pool system for peer entries...
    TMemPool_Init(&MemPoolPeerList,
@@ -779,6 +798,7 @@ void ip_CreateAll( void )
                  MP_INFINITE_COUNT,
                  sizeof(TPeerListEntry),
                  false);
+   peerPoolInitialized = TRUE;
    
 
    /*
@@ -794,10 +814,11 @@ void ip_CreateAll( void )
       /* In Profile eingetragen? */
       if (TRepository_GetIsElementExist(ConfigPath))
       {
-         dev = ip_Create( i );
-         UNUSED_VAR(dev);
+         dev = ip_Create(i);
+         ipInstances[i] = dev;
       }
    }
+   return TRUE;
 }
 
 
@@ -955,7 +976,7 @@ int SHARED_FUNCTION InitYasdiModule(void *RegFuncPtr,
    SendEventCallback = eventCallback;
 
    /* Instanzen aller Treiber erzeugen */
-   ip_CreateAll();
+   if (!ip_CreateAll()) return -1;
    
    #ifdef TEST_BUS_DRIVER_EVENTS
    //Test new Events
@@ -976,7 +997,21 @@ int SHARED_FUNCTION InitYasdiModule(void *RegFuncPtr,
 **************************************************************************/
 void SHARED_FUNCTION CleanupYasdiModule(void)
 {
-   YASDI_DEBUG((VERBOSE_HWL, "IP Windows driver: bye bye...\n"));
+   int i;
+   for (i = 0; i < 2; i++)
+   {
+      if (ipInstances[i]) ip_Destroy(ipInstances[i]);
+      ipInstances[i] = NULL;
+   }
+   if (peerPoolInitialized)
+   {
+      TMemPool_Free(&MemPoolPeerList);
+      peerPoolInitialized = FALSE;
+#ifdef _WIN32
+      WSACleanup();
+#endif
+   }
+   YASDI_DEBUG((VERBOSE_HWL, "IP driver: bye bye...\n"));
 }
 #endif /* MODULE */
 

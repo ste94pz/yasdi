@@ -15,6 +15,7 @@ struct TSerialPosixPriv
 {
    struct TSerialPosixPriv *next;
    TDevice *owner;
+   struct timespec nextRetry; /* monotonic retry deadline */
    int fd;              	/* serial port file descriptor  */
    char cPort[4096];      	/* the serial port name ("/dev/ttyS0") */
    TSerialMedia media;  	/* Media (RS232,RS485,Powerline) */
