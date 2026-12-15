@@ -24,7 +24,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <pthread.h>
-#ifndef LIBC_MUSL
+#if !defined(LIBC_MUSL) && !defined(__FreeBSD__)
 # include <termio.h>
 #else
 # include <termios.h>

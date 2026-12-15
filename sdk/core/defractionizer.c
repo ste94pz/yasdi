@@ -185,7 +185,6 @@ struct TNetPacket * TDeFrag_Defrag(struct TSMADataHead * smadata,
                                    struct TNetPacket * frame,
                                    DWORD Flags, BYTE * prozent)
 {
-   typedef void (*VoidFunc)(void *);
 
    TFragQueue * FoundQueue;
 
