@@ -89,7 +89,7 @@ int lastCreatedDriverID = 0;
 WORD Address2Port(char * pdot, WORD defaultPort);
 DWORD Address2Ip(char * pdot);
 DWORD inetAddr2DriverDeviceHandle(struct sockaddr_in * addr);
-void printIPAddress(struct sockaddr_in * addr, char * buffer );
+void printIPAddress(struct sockaddr_in * addr, char * buffer, size_t buffer_size);
 
 
 
@@ -310,7 +310,7 @@ DWORD ip_Read(TDevice * dev,
    DWORD iBytesInBuffer=0;
    WORD len;
    int  rcvAddrUsed;
-   char ip_buffer[20];
+   char ip_buffer[32];
    DWORD res = 0;
    assert( dev );
    assert( DestBuffer );
@@ -385,7 +385,7 @@ DWORD ip_Read(TDevice * dev,
    ip_addNewPeer(dev, &me->lastRcvPkt);
 
 
-   printIPAddress(&me->lastRcvPkt, ip_buffer);
+   printIPAddress(&me->lastRcvPkt, ip_buffer, sizeof(ip_buffer));
    YASDI_DEBUG((VERBOSE_HWL, "IP::Read(): read %d bytes from peer %s\n",
                              me->dBytesinRecvBuffer,
                              ip_buffer ));
@@ -484,7 +484,7 @@ TDevice * ip_Create( DWORD dUnit )
    TIPPrivate *priv;
    int i;
 
-   char cConfigPath[50];
+   char cConfigPath[80];
    struct sockaddr_in addr;
 
 
@@ -511,7 +511,7 @@ TDevice * ip_Create( DWORD dUnit )
       interfaces->GetMTU             = ip_GetMTU;
       interfaces->GetSupportedEvents = ip_GetSupportedEvents;
       interfaces->IoCtrl             = ip_IoCtrl;
-      sprintf(interfaces->cName, "IP%lu", (unsigned long)dUnit);  /* Treibername */
+      snprintf(interfaces->cName, sizeof(interfaces->cName), "IP%lu", (unsigned long)dUnit);  /* Treibername */
 
       INITLIST(&priv->comPeerList);
 
@@ -525,7 +525,7 @@ TDevice * ip_Create( DWORD dUnit )
       */
       {
          int bMasterMode;
-         sprintf(cConfigPath, "%s.MasterMode", interfaces->cName);
+         snprintf(cConfigPath,sizeof(cConfigPath), "%s.MasterMode", interfaces->cName);
          bMasterMode = TRepository_GetElementInt( cConfigPath, 1 );
          if (bMasterMode)
             priv->LocalPort = DEFAULT_SMADATAPORT + 1; //24273 (Mastermode)
@@ -538,7 +538,7 @@ TDevice * ip_Create( DWORD dUnit )
       * Richte die Adresse des Server-Socket-Ports ein...
       * Das ist der eigene lokale UDP-Port fuer die Kommunikation
       */
-      //sprintf(cConfigPath, "%s.LocalPort", interfaces->cName);
+      //snprintf(cConfigPath,sizeof(cConfigPath), "%s.LocalPort", interfaces->cName);
       //priv->LocalPort = Repo->GetElementInt(Repo, cConfigPath, DEFAULT_SMADATAPORT );
       YASDI_DEBUG((VERBOSE_HWL,"IP::Create(): Using local server port = %d\n",
                                priv->LocalPort));
@@ -552,7 +552,7 @@ TDevice * ip_Create( DWORD dUnit )
       /* Read all Address of communication partners... */
       for(i=0;true;i++)
       {
-         sprintf(cConfigPath, "%s.Device%d", interfaces->cName, i);
+         snprintf(cConfigPath,sizeof(cConfigPath), "%s.Device%d", interfaces->cName, i);
          if ( !TRepository_GetIsElementExist(cConfigPath))
             break; /* nothing anymore...end */
 
@@ -605,7 +605,7 @@ void ip_addNewPeer(TDevice *dev, struct sockaddr_in * addr)
 {
    INSTANCE_POINTER(dev, TIPPrivate *);
    TPeerListEntry * entry;
-   char buffer[20];
+   char buffer[32];
 
    assert(dev);
    assert(addr);
@@ -629,7 +629,7 @@ void ip_addNewPeer(TDevice *dev, struct sockaddr_in * addr)
    ADDHEAD( &me->comPeerList, &entry->Node );
 
 
-   printIPAddress(& entry->addr, buffer);
+   printIPAddress(& entry->addr, buffer, sizeof(buffer));
    YASDI_DEBUG((VERBOSE_HWL,
                 "IP: Added new peer: %s\n", buffer));
 
@@ -663,7 +663,7 @@ void ip_SendToPeer(TDevice *dev,
    INSTANCE_POINTER(dev, TIPPrivate *);
    TPeerListEntry * entry;
    BOOL bSendToSomeone = false;
-   char ipaddr_buffer[20] = {0};
+   char ipaddr_buffer[32] = {0};
 
    assert(dev);
    assert(buffer);
@@ -688,7 +688,7 @@ void ip_SendToPeer(TDevice *dev,
          }
          else
          { 
-            printIPAddress(&entry->addr, ipaddr_buffer);
+            printIPAddress(&entry->addr, ipaddr_buffer, sizeof(ipaddr_buffer));
             YASDI_DEBUG((VERBOSE_HWL,
                          "IP::ip_SendToPeer(): Send packet to peer %s\n", ipaddr_buffer 
                        ));
@@ -790,7 +790,7 @@ void ip_CreateAll( void )
    {
       char ConfigPath[50];
 
-      sprintf(ConfigPath, "IP%d.Protocol", i);
+      snprintf(ConfigPath, sizeof(ConfigPath), "IP%d.Protocol", i);
       /* In Profile eingetragen? */
       if (TRepository_GetIsElementExist(ConfigPath))
       {
@@ -847,11 +847,11 @@ WORD Address2Port(char * pdot, WORD defaultPort)
 /**
  * Print an IP Address (for debugging...)
  */
-void printIPAddress(struct sockaddr_in * addr, char * buffer )
+void printIPAddress(struct sockaddr_in * addr, char * buffer, size_t buffer_size)
 {
    DWORD ip = GET_IP_ADDR_AS_DWORD( addr ); /* is network byte order (BE) */
    BYTE * ip_addr = (BYTE*)&ip;
-   sprintf(buffer, "%d.%d.%d.%d:%d",
+   snprintf(buffer, buffer_size, "%d.%d.%d.%d:%d",
                    ip_addr[0],
                    ip_addr[1],
                    ip_addr[2],

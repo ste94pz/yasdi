@@ -69,6 +69,9 @@
 #include "serial_posix.h"
 #include "copyright.h"
 #include "version.h"
+#include <stdio.h>
+#include <poll.h>
+#include <errno.h>
 
 
 
@@ -90,6 +93,7 @@ void serial_writeAsync(TDevice * dev,
                        TDriverSendFlags flags);
 
 int (*RegisterDevice)(TDevice * newdev);
+static struct TSerialPosixPriv *instances;
 
 
 /**************************************************************************
@@ -139,92 +143,81 @@ void aio_completion_handler( sigval_t sigval );
                    PRUESSING, 17.08.2000, 1.0, Created
                    Pruessing, 12.09.2000, 1.1, erweitert
 **************************************************************************/
-SHARED_FUNCTION BOOL serial_open(TDevice * dev)
+/* Opt-in trace of bytes returned by POSIX read/write, before protocol parsing. */
+static void serial_trace(struct TSerialPosixPriv *priv, const char *direction,
+                         const BYTE *data, size_t len)
 {
-   int iBytesInBuffer;
-   struct termios options;
-   int rate;
-   CREATE_VAR_THIS(dev, struct TSerialPosixPriv *);
-
-   YASDI_DEBUG((VERBOSE_HWL,"Serial::open('%s')\n",dev->cName));
-
-   // is the device in right state ??
-   if (dev->DeviceState == DS_ONLINE)
-   {
-      YASDI_DEBUG((VERBOSE_HWL,"Serial_open: Device is already open!\n"));
-      return TRUE;
-   }
-
-   //open serial port in non blocking mode
-   this->fd = open( this->cPort, O_RDWR | O_NOCTTY | O_NDELAY );
-   if (this->fd >= 0)
-   {
-      // don't block 
-      fcntl(this->fd, F_SETFL, FNDELAY);
-
-      // get current device options
-      tcgetattr(this->fd, &options);
-
-      // set the serial port in RAW Mode (non cooked)
-      options.c_iflag &= ~(IGNBRK|BRKINT|PARMRK|ISTRIP|INLCR|IGNCR|ICRNL|IXON);
-      options.c_cflag |= (CLOCAL | CREAD);
-      options.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
-      options.c_oflag &= ~OPOST;
-      options.c_cc[VMIN]  = 0;
-      options.c_cc[VTIME] = 5;
-
-      //set the right baud rate
-      switch(this->dBaudrate)
-	   {
-         case 57600:   rate = B57600;   break;
-         case 38400:   rate = B38400;   break;
-         case 19200:   rate = B19200;   break;
-         case 9600:    rate = B9600;    break;
-         case 4800:    rate = B4800;    break;
-         case 2400:	  rate = B2400;    break;
-         case 1200:    rate = B1200;    break;
-         case 600:	  rate = B600;	    break;
-         case 300:	  rate = B300;	    break;
-         case 150:	  rate = B150;	    break;
-         case 110:	  rate = B110;	    break;
-         default:      rate = B1200;
-	   }
-      cfsetispeed(&options, rate);
-      cfsetospeed(&options, rate);
-
-      // 8 bits, no paraty, sone stop bit
-      options.c_cflag &= ~PARENB;
-      options.c_cflag &= ~CSTOPB;
-      options.c_cflag &= ~CSIZE;
-      options.c_cflag |= CS8;
-
-      // no handshake 
-      options.c_cflag &= ~CRTSCTS;
-     
-      // set new parameter
-      tcsetattr(this->fd, TCSANOW, &options);
-
-      //some serial ports seams to be mirical because 
-      //you can open it but you cant use it (e.g. when an port is not available)
-      //So after open it try to check for incomming data. If this fails the port is not ready
-      //and can't be used.
-      if (ioctl(this->fd, FIONREAD, &iBytesInBuffer) < 0)
-      {
-         YASDI_DEBUG((VERBOSE_WARNING, "Serial: Unable to open serial port '%s' (ioctrl/FIOREAD had failed)\n", this->cPort));
-         return FALSE;
-      }
-
-      // device is now online
-      dev->DeviceState = DS_ONLINE;
-      return TRUE;
-   }
-   else
-   {
-      YASDI_DEBUG((VERBOSE_WARNING, "Serial: Unable to open serial port '%s'\n", this->cPort));
-      return FALSE;
+   if (!priv->traceBytes) return;
+   while (len) {
+      size_t count = len > 32 ? 32 : len;
+      char hex[32 * 3 + 1];
+      size_t i;
+      for (i = 0; i < count; ++i)
+         snprintf(hex + i * 3, sizeof(hex) - i * 3, "%02x ", (unsigned)data[i]);
+      fprintf(stderr, "Serial %s %s %zu bytes: %s\n", priv->cPort, direction, count, hex);
+      data += count;
+      len -= count;
    }
 }
 
+SHARED_FUNCTION BOOL serial_open(TDevice * dev)
+{
+   struct termios options;
+   speed_t rate;
+   const char *operation = "open";
+   CREATE_VAR_THIS(dev, struct TSerialPosixPriv *);
+
+   if (dev->DeviceState == DS_ONLINE && this->fd >= 0)
+      return TRUE;
+   dev->DeviceState = DS_OFFLINE;
+   if (this->fd >= 0) close(this->fd);
+   this->fd = -1;
+   switch (this->dBaudrate)
+   {
+      case 57600: rate = B57600; break;
+      case 38400: rate = B38400; break;
+      case 19200: rate = B19200; break;
+      case 9600: rate = B9600; break;
+      case 4800: rate = B4800; break;
+      case 2400: rate = B2400; break;
+      case 1200: rate = B1200; break;
+      case 600: rate = B600; break;
+      case 300: rate = B300; break;
+      case 150: rate = B150; break;
+      case 110: rate = B110; break;
+      default:
+         fprintf(stderr, "Serial %s: unsupported baud rate %u\n", this->cPort, (unsigned)this->dBaudrate);
+         return FALSE;
+   }
+   this->fd = open(this->cPort, O_RDWR | O_NOCTTY | O_NONBLOCK);
+   if (this->fd < 0) goto fail;
+   operation = "tcgetattr";
+   if (tcgetattr(this->fd, &options) < 0) goto fail;
+   cfmakeraw(&options);
+   options.c_iflag &= ~(IXON | IXOFF | IXANY);
+   options.c_cflag &= ~(PARENB | CSTOPB | CSIZE | CRTSCTS);
+   options.c_cflag |= CLOCAL | CREAD | CS8;
+   options.c_cc[VMIN] = 0;
+   options.c_cc[VTIME] = 0;
+   operation = "cfsetspeed";
+   if (cfsetispeed(&options, rate) < 0 || cfsetospeed(&options, rate) < 0) goto fail;
+   operation = "tcsetattr";
+   if (tcsetattr(this->fd, TCSANOW, &options) < 0) goto fail;
+   dev->DeviceState = DS_ONLINE;
+   if (this->traceBytes)
+      fprintf(stderr, "Serial %s: opened at %u baud (8N1)\n",
+              this->cPort, (unsigned)this->dBaudrate);
+   return TRUE;
+fail:
+   {
+      int saved = errno;
+      if (this->fd >= 0) close(this->fd);
+      this->fd = -1;
+      fprintf(stderr, "Serial %s: %s failed: %s (errno=%d)\n",
+              this->cPort, operation, strerror(saved), saved);
+   }
+   return FALSE;
+}
 
 
 /**************************************************************************
@@ -370,7 +363,6 @@ SHARED_FUNCTION void serial_write(TDevice * dev,
                                   DWORD DriverDeviceHandle, 
                                   TDriverSendFlags flags)
 {
-   int ires;
    DWORD dBytesSend = 0;
 
    CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
@@ -396,31 +388,40 @@ SHARED_FUNCTION void serial_write(TDevice * dev,
       TNetPacket_AddTail(frame, bPowerlineSyncPost,sizeof(bPowerlineSyncPost));
    }
 
-   // transmit all buffer fragments 
-   startagain: 
+   // Never replay a partially transmitted frame after reconnecting.
    {
-      BYTE * framedata=NULL;
-      WORD framedatasize=0;
+      BYTE *framedata = NULL;
+      WORD framedatasize = 0;
       FOREACH_IN_BUFFER(frame, framedata, &framedatasize)
       {
-         ires = write(this->fd, framedata, framedatasize);
-         if (ires < 0)
+         size_t offset = 0;
+         int retries = 0;
+         while (offset < framedatasize)
          {
-            YASDI_DEBUG((VERBOSE_HWL, "serial_write: Write error: %d code = %s\n", 
-                         ires, serial_decode_posix_error(errno) ));
-            if (serial_reopen(dev)) goto startagain;
+            ssize_t n = write(this->fd, framedata + offset, framedatasize - offset);
+            if (n > 0) {
+               serial_trace(this, "TX", framedata + offset, (size_t)n);
+               offset += n; dBytesSend += n; retries = 0; continue;
+            }
+            if (n < 0 && errno == EINTR && ++retries < 20) continue;
+            if (n == 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)))
+            {
+               struct pollfd pfd = {this->fd, POLLOUT, 0};
+               int ready = poll(&pfd, 1, 200);
+               if (ready > 0 && (pfd.revents & POLLOUT) && ++retries < 20) continue;
+               if (ready < 0 && errno == EINTR && ++retries < 20) continue;
+            }
+            fprintf(stderr, "Serial %s: incomplete write; dropping frame\n", this->cPort);
+            this->dBytesSendTotal += dBytesSend;
+            serial_prepare_recv(dev);
+            serial_reopen(dev);
+            return;
          }
-         dBytesSend += ires; 
       }
    }
-
-  	/* calculate total send bytes */
    this->dBytesSendTotal += dBytesSend;
-   
-   /* prepare to receive */
    serial_prepare_recv(dev);
 }
-
 
 
 /**************************************************************************
@@ -443,18 +444,9 @@ SHARED_FUNCTION void serial_write(TDevice * dev,
 **************************************************************************/
 BOOL serial_reopen(TDevice * dev)
 {
-   CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
-   //do not use the serial_release function because after this call the 
-   //state is reseted to "not online"
-   serial_release( dev );
-   serial_open   ( dev );
-   
-   //the device MUST still marked as open...
-   dev->DeviceState = DS_ONLINE;
-   
-   //the real result is an valid filedescriptor...
-   return this->fd >= 0;
-} 
+   serial_release(dev);
+   return serial_open(dev);
+}
 
 
 /**************************************************************************
@@ -467,72 +459,23 @@ BOOL serial_reopen(TDevice * dev)
                    ********************************************************
                    PRUESSING, 29.03.2001, 1.0, Created
 **************************************************************************/
-SHARED_FUNCTION DWORD serial_read(TDevice * dev, 
-                                  BYTE * DestBuffer, 
-                                  DWORD dBufferSize,
-                                  DWORD * DriverDevHandle)
+SHARED_FUNCTION DWORD serial_read(TDevice *dev, BYTE *DestBuffer,
+                                  DWORD dBufferSize, DWORD *DriverDevHandle)
 {
-   CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
-   int BytesRead;
-
-   if ( dev->DeviceState == DS_ONLINE )
-   {
-      int iBytesInBuffer;
-      int ires;
-      
-      // is there something to read?
-      ires = ioctl(this->fd, FIONREAD, &iBytesInBuffer);
-      if (ires < 0)
-      {
-         YASDI_DEBUG((VERBOSE_HWL, 
-                   "serial_read: Error checking for incoming data '%s'. errno=%s\n",
-                   this->cPort, serial_decode_posix_error(errno) )); 
-         if (!serial_reopen(dev)) return 0;  
-      }
-      if (iBytesInBuffer == 0) return 0;
-	
-      //limit the read for the maximum destination buffer size
-      dBufferSize = min( (int)dBufferSize, iBytesInBuffer);
-
-      //Read now 
-      BytesRead = read(this->fd, DestBuffer, dBufferSize );
-      if (BytesRead < 0)
-      {
-         YASDI_DEBUG((VERBOSE_HWL, 
-			          "serial_read: Error reading from serial port '%s'. errno=%s\n",
-                   this->cPort, serial_decode_posix_error(errno) ));
-         BytesRead = 0;
-         serial_reopen(dev);
-      }
-      else
-	   {
-         dBytesReadTotal += BytesRead;   
-         //YASDI_DEBUG((VERBOSE_HWL, "serial_read: Read %d bytes from serial port %s\n", BytesRead, this->cPort ));
-      }
-	  
-	  //print received bytes for debug...
-#if 0
-		{
-			int i;
-			if (BytesRead) YASDI_DEBUG((VERBOSE_HWL, "Received Data:\n"));
-			for(i = 0 ; i < BytesRead; i++)
-			{
-				YASDI_DEBUG((VERBOSE_HWL, "[%2x]", DestBuffer[i]));
-			}
-			if (BytesRead) YASDI_DEBUG((VERBOSE_HWL, "\n"));
-		}
-#endif
-		
-	}
-	else
-	{
-		YASDI_DEBUG((VERBOSE_HWL,"serial_read: Can't read because driver '%s' is not online.\n", dev->cName));
-		BytesRead = 0;
-	}
-
-	return BytesRead;
+   CREATE_VAR_THIS(dev, struct TSerialPosixPriv *);
+   ssize_t n;
+   if (dev->DeviceState != DS_ONLINE || this->fd < 0 || !dBufferSize) return 0;
+   if (DriverDevHandle) *DriverDevHandle = 0;
+   n = read(this->fd, DestBuffer, dBufferSize);
+   if (n > 0) {
+      serial_trace(this, "RX", DestBuffer, (size_t)n);
+      dBytesReadTotal += n; return (DWORD)n;
+   }
+   if (n == 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
+   fprintf(stderr, "Serial %s: read failed: %s\n", this->cPort, strerror(errno));
+   serial_reopen(dev);
+   return 0;
 }
-
 
 
 /**************************************************************************
@@ -547,10 +490,11 @@ void serial_modemstatus_set(TDevice * dev, DWORD flags)
 {
    CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
 
-   DWORD status;
-   ioctl(this->fd, TIOCMGET, &status);
+   int status = 0;
+   if (ioctl(this->fd, TIOCMGET, &status) < 0) return;
    status |= flags;
-   ioctl(this->fd, TIOCMSET, &status);
+   if (ioctl(this->fd, TIOCMSET, &status) < 0)
+      perror("Serial modem control");
 }
 
 
@@ -566,18 +510,19 @@ void serial_modemstatus_clr(TDevice * dev, DWORD flags)
 {
    CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
 
-   DWORD status;
-   ioctl(this->fd, TIOCMGET, &status);
+   int status = 0;
+   if (ioctl(this->fd, TIOCMGET, &status) < 0) return;
    status &= ~flags;
-   ioctl(this->fd, TIOCMSET, &status);
+   if (ioctl(this->fd, TIOCMSET, &status) < 0)
+      perror("Serial modem control");
 }
 
 DWORD serial_modem_get_status(TDevice * dev, DWORD flags)
 {
    CREATE_VAR_THIS(dev,struct TSerialPosixPriv *);
-   DWORD status;
+   int status = 0;
 
-   ioctl(this->fd, TIOCMGET, &status);
+   if (ioctl(this->fd, TIOCMGET, &status) < 0) return 0;
 
   	return (status & flags);
 }
@@ -681,9 +626,9 @@ TDevice * serial_create(DWORD dUnit)
    TDevice * interface;
    struct TSerialPosixPriv * priv;
 
-   char cDefaultDev[10];
+   char cDefaultDev[] = "";
    char cMedia[20];
-   char cConfigPath[50];
+   char cConfigPath[64];
 
 
    /*
@@ -692,7 +637,12 @@ TDevice * serial_create(DWORD dUnit)
    interface = (void*)malloc(sizeof( TDevice ));
    priv      = (void*)malloc(sizeof( struct TSerialPosixPriv ));
 
-   if (interface && priv)
+   if (!interface || !priv)
+   {
+      free(interface);
+      free(priv);
+      return NULL;
+   }
    {
       /*
        * init driver structur
@@ -730,25 +680,28 @@ TDevice * serial_create(DWORD dUnit)
       interface->Write     = serial_writeAsync;
       #endif
 
-      sprintf(interface->cName,"COM%lu", (unsigned long)dUnit); // bus driver name
+      snprintf(interface->cName, sizeof(interface->cName),"COM%lu", (unsigned long)dUnit); // bus driver name
 
 
       /*
        * Read Settings from configuration
        */
-      sprintf(cConfigPath,"%s.Device", interface->cName);
+      snprintf(cConfigPath,sizeof(cConfigPath),"%s.Device", interface->cName);
 
       TRepository_GetElementStr(cConfigPath, cDefaultDev, priv->cPort, sizeof(priv->cPort) );
       YASDI_DEBUG((VERBOSE_HWL, "Device = '%s'\n",priv->cPort));
 
       /* Baudrate */
-      sprintf(cConfigPath,"%s.Baudrate", interface->cName);
+      snprintf(cConfigPath,sizeof(cConfigPath),"%s.Baudrate", interface->cName);
       priv->dBaudrate = TRepository_GetElementInt( cConfigPath, 19200 );
-      YASDI_DEBUG((VERBOSE_HWL, "Baudrate = %ld\n", priv->dBaudrate));
+      YASDI_DEBUG((VERBOSE_HWL, "Baudrate = %u\n", (unsigned)priv->dBaudrate));
+
+      snprintf(cConfigPath, sizeof(cConfigPath), "%s.TraceBytes", interface->cName);
+      priv->traceBytes = TRepository_GetElementInt(cConfigPath, 0) != 0;
 
       /* Medium: RS232, RS485 or Powerline */
       cMedia[0]=0;
-      sprintf(cConfigPath,"%s.Media", interface->cName);
+      snprintf(cConfigPath,sizeof(cConfigPath),"%s.Media", interface->cName);
       TRepository_GetElementStr(cConfigPath, "Rs232", cMedia, sizeof(cMedia) );
       if (strcasecmp(cMedia,"RS232")==0)
       	 priv->media = SERMT_RS232;
@@ -761,7 +714,15 @@ TDevice * serial_create(DWORD dUnit)
       /*
       ** register this new bus device driver in the YASDI core
       */
-      (*RegisterDevice)( interface );
+      if ((*RegisterDevice)(interface) != 0)
+      {
+         serial_destroy(interface);
+         free(interface);
+         return NULL;
+      }
+      priv->owner = interface;
+      priv->next = instances;
+      instances = priv;
    }
 
    return interface;
@@ -780,7 +741,6 @@ TDevice * serial_create(DWORD dUnit)
 void serial_create_all()
 {
    int i;
-   TDevice * dev = NULL;
 
    /*
     * Try to open all driver (read it from configuration)
@@ -789,11 +749,11 @@ void serial_create_all()
    for(i=0;i<255;i++)
    {
       char ConfigPath[50];
-      sprintf(ConfigPath,"COM%d.Device",i);
+      snprintf(ConfigPath, sizeof(ConfigPath),"COM%d.Device",i);
       // profile exists?
       if (TRepository_GetIsElementExist( ConfigPath))
       {
-         dev = serial_create(i);
+         serial_create(i);
       }
    }
 }
@@ -839,8 +799,16 @@ int InitYasdiModule( void * RegFuncPtr, TOnDriverEvent eventCallback )
                    ********************************************************
                    PRUESSING, 10.04.2001, 1.0, Created
 **************************************************************************/
-void CleanupYasdiModul(void)
+void CleanupYasdiModule(void)
 {
+   while (instances)
+   {
+      TDevice *dev = instances->owner;
+      instances = instances->next;
+      serial_release(dev);
+      serial_destroy(dev);
+      free(dev);
+   }
    YASDI_DEBUG((VERBOSE_HWL,"Serial POSIX Driver: bye bye...\n"));
 }
 

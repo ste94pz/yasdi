@@ -13,10 +13,13 @@ typedef enum {SERMT_RS232, SERMT_RS485, SERMT_POWERLINE} TSerialMedia;
 /* unit structure (Instance of class) */
 struct TSerialPosixPriv
 {
+   struct TSerialPosixPriv *next;
+   TDevice *owner;
    int fd;              	/* serial port file descriptor  */
-   char cPort[30];      	/* the serial port name ("/dev/ttyS0") */
+   char cPort[4096];      	/* the serial port name ("/dev/ttyS0") */
    TSerialMedia media;  	/* Media (RS232,RS485,Powerline) */
    DWORD dBaudrate;			/* Bit / sec. */
+   BOOL traceBytes;
    DWORD dBytesSendTotal;	/* total bytes send */
 
    //for async IO
