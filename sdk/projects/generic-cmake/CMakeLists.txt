@@ -4,12 +4,13 @@
 #
 #
 
-CMAKE_MINIMUM_REQUIRED(VERSION 2.4)
+CMAKE_MINIMUM_REQUIRED(VERSION 3.12)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 
 #needed for CMAKE version 2.6 to supress warnings 
 #when linking against wsock32 lib...
 IF(COMMAND CMAKE_POLICY)
-   CMAKE_POLICY(SET CMP0003 OLD)
 ENDIF(COMMAND CMAKE_POLICY)
 
 
@@ -18,7 +19,7 @@ ENDIF(COMMAND CMAKE_POLICY)
 # Define some build options
 #
 OPTION( YASDI_DRIVER_SERIAL  "Building the Serial driver"                 on)
-OPTION( YASDI_DRIVER_IP      "Building the Ethernet/UDP driver"           off)
+OPTION( YASDI_DRIVER_IP      "Building the Ethernet/UDP driver"           on)
 OPTION( YASDI_DRIVER_TCP     "Building the TCP driver"                    off)
 OPTION( YASDI_UNITTEST       "Building the software unit tests"          off)
 OPTION( YASDI_DEBUG_OUTPUT   "Building YASDI with debug output"           off)
@@ -39,9 +40,15 @@ else (YASDI_CPPMASTERLIB)
    PROJECT(yasdi C)
 endif (YASDI_CPPMASTERLIB)
 
+# Legacy Amiga-style list sentinels alias TMinList as TMinNode.
+# Keep this explicit until the list representation can be migrated safely.
+if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+   add_compile_options(-fno-strict-aliasing)
+endif()
+
 # Experimental use of testing code here
 ENABLE_TESTING()
-ADD_TEST(SimpleTest ${EXECUTABLE_OUTPUT_PATH}/unittest Hello)
+
 
 
 #
@@ -126,7 +133,8 @@ if (WIN32)
 endif (WIN32) 
 if (UNIX)
    set(driv_ser_src ../../driver/serial_posix.c)
-   set(needed_libs dl pthread)
+   find_package(Threads REQUIRED)
+   set(needed_libs ${CMAKE_DL_LIBS} Threads::Threads)
    # rt (=> for "aio")
 endif (UNIX)
 
@@ -165,6 +173,7 @@ set(shell_src ../../shell/CommonShellUIMain.c)
 # The include directories...
 #
 include_directories(
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
             ../../include 
             ../../os 
             ../../core 
@@ -241,7 +250,7 @@ endif(CMAKE_COMPILER_IS_GNUCC)
 
 # set version into source (the file "ihnclude/version.h"...
 CONFIGURE_FILE(${CMAKE_CURRENT_SOURCE_DIR}/../../include/version.h.in 
-               ${CMAKE_CURRENT_SOURCE_DIR}/../../include/version.h
+               ${CMAKE_CURRENT_BINARY_DIR}/generated/version.h
                  @ONLY )
 
 # configure main project file to make debug outputs at runtime or not...
@@ -251,7 +260,7 @@ ELSE (YASDI_DEBUG_OUTPUT)
    set (YASDI_DEBUG_OUTPUT "0")
 ENDIF (YASDI_DEBUG_OUTPUT)   
 CONFIGURE_FILE(${CMAKE_CURRENT_SOURCE_DIR}/incprj/project.h.in 
-               ${CMAKE_CURRENT_SOURCE_DIR}/incprj/project.h
+               ${CMAKE_CURRENT_BINARY_DIR}/generated/project.h
                @ONLY )
 
 
@@ -268,13 +277,17 @@ add_library(yasdimaster      SHARED ${yasdimaster_src} ${version_info_rc} )
 TARGET_LINK_LIBRARIES(yasdimaster yasdi)
 SET_TARGET_PROPERTIES(yasdimaster PROPERTIES LINKER_LANGUAGE C)
 
+if (YASDI_DRIVER_IP)
 add_library(yasdi_drv_ip     SHARED ${ipdriver_src}    ${version_info_rc})
 TARGET_LINK_LIBRARIES(yasdi_drv_ip yasdi ${ipdriver_add_lib} )
 SET_TARGET_PROPERTIES(yasdi_drv_ip PROPERTIES LINKER_LANGUAGE C)
+endif()
 
+if (YASDI_DRIVER_SERIAL)
 add_library(yasdi_drv_serial SHARED ${driv_ser_src}    ${version_info_rc})
 TARGET_LINK_LIBRARIES(yasdi_drv_serial yasdi)
 SET_TARGET_PROPERTIES(yasdi_drv_serial PROPERTIES LINKER_LANGUAGE C)
+endif()
 
 add_executable(yasdishell           ${shell_src}       ${version_info_rc})
 TARGET_LINK_LIBRARIES(yasdishell yasdimaster)
@@ -285,18 +298,30 @@ if (YASDI_CPPMASTERLIB)
    TARGET_LINK_LIBRARIES(yasdimaster++ yasdimaster)
 endif(YASDI_CPPMASTERLIB)
 
-if (YASDI_UNITTEST)
-   add_executable(unittest          ${unittest_src} )
-   TARGET_LINK_LIBRARIES(unittest yasdimaster)
-   SET_TARGET_PROPERTIES(unittest PROPERTIES LINKER_LANGUAGE C)
-endif (YASDI_UNITTEST)
+if (YASDI_UNITTEST AND UNIX)
+   add_executable(core_regression ../../testunits/core_regression.c)
+   target_link_libraries(core_regression yasdi)
+   add_test(NAME core_regression COMMAND core_regression)
+   set_tests_properties(core_regression PROPERTIES ENVIRONMENT
+      "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;DYLD_FALLBACK_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>")
+   if (TARGET yasdi_drv_serial)
+      find_package(Python3 REQUIRED COMPONENTS Interpreter)
+      add_test(NAME serial_smoke COMMAND ${Python3_EXECUTABLE}
+         ${CMAKE_CURRENT_SOURCE_DIR}/../../testunits/serial_smoke.py
+         $<TARGET_FILE_DIR:yasdishell>)
+      set_tests_properties(serial_smoke PROPERTIES TIMEOUT 60)
+   endif()
+endif()
 
 
 # Add verion infos to the libs...(seams not work with mingw 3.4 on windows)
 SET_TARGET_PROPERTIES( yasdi            PROPERTIES VERSION  ${YASDI_VERSION} SOVERSION ${LIB_YASDI_VER1} )
 SET_TARGET_PROPERTIES( yasdimaster      PROPERTIES VERSION  ${YASDI_VERSION} SOVERSION ${LIB_YASDI_VER1} )
-SET_TARGET_PROPERTIES( yasdi_drv_ip     PROPERTIES VERSION  ${YASDI_VERSION} SOVERSION ${LIB_YASDI_VER1} )
-SET_TARGET_PROPERTIES( yasdi_drv_serial PROPERTIES VERSION  ${YASDI_VERSION} SOVERSION ${LIB_YASDI_VER1} )
+foreach(driver yasdi_drv_ip yasdi_drv_serial)
+   if(TARGET ${driver})
+      SET_TARGET_PROPERTIES(${driver} PROPERTIES VERSION ${YASDI_VERSION} SOVERSION ${LIB_YASDI_VER1})
+   endif()
+endforeach()
 
 #Test: Build MacOSX Framework
 #SET_TARGET_PROPERTIES( yasdimaster      PROPERTIES FRAMEWORK TRUE )
@@ -313,7 +338,13 @@ ENDIF(MINGW)
 #
 # Install roules
 #
-INSTALL(TARGETS yasdishell yasdi yasdimaster yasdi_drv_ip yasdi_drv_serial
+set(install_targets yasdishell yasdi yasdimaster)
+foreach(driver yasdi_drv_ip yasdi_drv_serial)
+   if(TARGET ${driver})
+      list(APPEND install_targets ${driver})
+   endif()
+endforeach()
+INSTALL(TARGETS ${install_targets}
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib
