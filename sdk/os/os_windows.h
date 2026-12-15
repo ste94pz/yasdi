@@ -25,7 +25,7 @@
 
 //Windows Systems...
 #include <fcntl.h>
-#include <sys\types.h>
+#include <sys/types.h>
 #include <errno.h>
 
 #include <winsock2.h>

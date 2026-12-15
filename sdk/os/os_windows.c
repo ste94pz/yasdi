@@ -27,12 +27,15 @@
 #include "os.h"
 
 #include <stdio.h>
-#include <sys\stat.h>
+#include <sys/stat.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
 #include <errno.h>
 #include <string.h>
-#include <sys\timeb.h>
+#include <sys/timeb.h>
 
 //because of "mkdir":
 #ifdef USING_MICROSOFT_COMPILER
@@ -55,7 +58,9 @@
 **************************************************************************/
 
 
-static DWORD CurUsedMem = 0; //Absolut angeforderter Speicher von Yasdi in Bytes
+#if DEBUG
+static _Atomic DWORD CurUsedMem = 0;
+#endif
 static FILE * DebugOutputHandle = NULL; //logging to file?
 
 
@@ -71,19 +76,24 @@ static FILE * DebugOutputHandle = NULL; //logging to file?
                    ********************************************************
                    PRUESSING, 07.05.2001, 1.0, Created
 **************************************************************************/
-SHARED_FUNCTION THREAD_HANDLE os_thread_create( THREADSTARTFUNC StartFunc, XPOINT userData )
+struct thread_start_context { THREADSTARTFUNC fn; DWORD arg; };
+static DWORD WINAPI thread_start(LPVOID data)
 {
-   DWORD dwThreadID;
-   HANDLE hTHread;
-	hTHread = CreateThread(NULL,0,(LPTHREAD_START_ROUTINE)StartFunc,(LPVOID)userData, 0 , &dwThreadID);
-   if (hTHread != NULL)
-	{
-		return (THREAD_HANDLE)hTHread;
-	}
-	else
-		return 0;
+   struct thread_start_context ctx = *(struct thread_start_context *)data;
+   free(data);
+   ctx.fn(ctx.arg);
+   return 0;
 }
-
+SHARED_FUNCTION THREAD_HANDLE os_thread_create(THREADSTARTFUNC fn, XPOINT userdata)
+{
+   struct thread_start_context *ctx = malloc(sizeof(*ctx));
+   if (!ctx) return NULL;
+   ctx->fn = fn;
+   ctx->arg = (DWORD)(uintptr_t)userdata;
+   HANDLE thread = CreateThread(NULL, 0, thread_start, ctx, 0, NULL);
+   if (!thread) free(ctx);
+   return thread;
+}
 
 /**************************************************************************
 *
@@ -103,26 +113,10 @@ SHARED_FUNCTION THREAD_HANDLE os_thread_create( THREADSTARTFUNC StartFunc, XPOIN
 * THROWS : ---
 *
 **************************************************************************/
-SHARED_FUNCTION void os_thread_WaitFor(THREAD_HANDLE  handle )
+SHARED_FUNCTION void os_thread_WaitFor(THREAD_HANDLE handle)
 {
-   DWORD Status = 0;
-   BOOL bFuncStat;
-   int iMaxCounter = 20; //wait not more that about 6 seconds for terminating...
-   // cycle to wait for terminate the thread
-	do
-   {
-      bFuncStat = GetExitCodeThread((HANDLE)handle,&Status );
-      os_thread_sleep( YASDI_SCHEDULER_DELAY_TIME );
-      //cycle until thread is no longer active
-   } while ((Status == STILL_ACTIVE) && (bFuncStat == true) && (--iMaxCounter > 0) );
-
-   if (iMaxCounter == 0)
-   {
-      YASDI_DEBUG((VERBOSE_MESSAGE,"Problem: Thead will not terminate! Force it to terminate!\n"));
-      TerminateThread( handle , 0); //Fire....
-   }
-
-   CloseHandle( handle );
+   WaitForSingleObject(handle, INFINITE);
+   CloseHandle(handle);
 }
 
 SHARED_FUNCTION void os_thread_MutexInit( T_MUTEX * mutex )
@@ -147,7 +141,7 @@ SHARED_FUNCTION void os_thread_MutexDestroy( T_MUTEX * mutex )
 
 #else //YASDI_NO_THREADS
 //no thread support. Implemened as empty dummy functions...
-SHARED_FUNCTION THREAD_HANDLE os_thread_create( THREADSTARTFUNC StartFunc ){ return 1; } //return "TRUE Flag"
+SHARED_FUNCTION THREAD_HANDLE os_thread_create( THREADSTARTFUNC StartFunc, XPOINT userData ){ return (HANDLE)1; } //return "TRUE Flag"
 SHARED_FUNCTION void os_thread_WaitFor(THREAD_HANDLE  handle ){};
 SHARED_FUNCTION void os_thread_MutexInit   ( T_MUTEX * mutex ){};
 SHARED_FUNCTION void os_thread_MutexLock   ( T_MUTEX * mutex ){};
@@ -161,81 +155,22 @@ SHARED_FUNCTION void os_thread_sleep(int iMillisec)
 	Sleep(iMillisec);
 }
 
-void * os_malloc(DWORD size)
+#if DEBUG
+/* A header with malloc-compatible alignment, not a four-byte offset. */
+typedef union { max_align_t alignment; DWORD size; } AllocationHeader;
+#endif
+void *os_malloc(DWORD size)
 {
-   #ifndef DEBUG
-   void * res = malloc(size);
-   #else
-	void * res = malloc(size + sizeof(DWORD)); /* add mem for memory size (debugging)*/
-   if (size>0x0fff)
-      YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Alloc big block of %ld\n", size ));
-   assert(size <= 0xffff);
-
+#if DEBUG
+   if ((size_t)size > SIZE_MAX - sizeof(AllocationHeader)) return NULL;
+   AllocationHeader *header = calloc(1, sizeof(*header) + (size_t)size);
+   if (!header) return NULL;
+   header->size = size;
    CurUsedMem += size;
-   *((DWORD*)res) = size;
-   res = ((BYTE*)res + sizeof(DWORD));
-   YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Alloc %ld Bytes, Used Mem = %ld\n",
-                size, CurUsedMem ));
-   #endif
-
-	/* always set memory to zero */
-	memset(res, 0, size);
-
-	return res ;
-}
-
-void os_free(void * ptr)
-{
-   #ifndef DEBUG
-   free( ptr );
-   #else
-   BYTE * RealPtr;
-   assert(ptr);
-   RealPtr = ((BYTE*)ptr - sizeof(DWORD));
-   YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Free %d Bytes, Used Mem = %ld\n",
-               *(DWORD*)RealPtr,CurUsedMem ));
-
-   CurUsedMem -= *(DWORD*)RealPtr;
-	free( RealPtr );
-   #endif
-}
-
-
-
-#if 0
-
-/**************************************************************************
-*
-* NAME        : os_malloc
-*
-* DESCRIPTION : Allocate memory from system
-*
-*
-***************************************************************************
-*
-* IN     : ---
-*
-* OUT    : ---
-*
-* RETURN : ---
-*
-* THROWS : ---
-*
-**************************************************************************/
-SHARED_FUNCTION void * os_malloc(DWORD size)
-{
-   #ifndef DEBUG
-	void * res = malloc( size );
-   #else
-	void * res = malloc(size + sizeof(DWORD)); /* to trac memory add space for mem size field (DWORD) */
-   CurUsedMem += size;
-   *((DWORD*)res) = size;
-   res = ((BYTE*)res + sizeof(DWORD) );
-   #endif
-
-	/* Angeforderten Speicher mit "0" initialisieren... */
-	memset(res, 0, size);
-	return res ;
+   return header + 1;
+#else
+   return calloc(1, size ? size : 1);
+#endif
 }
 
 
@@ -257,43 +192,28 @@ SHARED_FUNCTION void * os_malloc(DWORD size)
 * THROWS : ---
 *
 **************************************************************************/
-SHARED_FUNCTION void os_free(void * ptr)
+void os_free(void *ptr)
 {
-   #ifndef DEBUG
+   if (!ptr) return;
+#if DEBUG
+   AllocationHeader *header = (AllocationHeader *)ptr - 1;
+   CurUsedMem -= header->size;
+   free(header);
+#else
    free(ptr);
+#endif
+}
+
+
+DWORD os_GetUsedMem()
+{
+   #if (0 == DEBUG)
+   return 0;
    #else
-   BYTE * RealPtr;
-   assert(ptr);
-   RealPtr = ((BYTE*)ptr - sizeof(DWORD));
-   CurUsedMem -= *(DWORD*)RealPtr;
-	free( RealPtr );
+   return CurUsedMem;
    #endif
 }
 
-#endif
-
-/**************************************************************************
-*
-* NAME        : <Name>
-*
-* DESCRIPTION : Delivers the actual used memory
-*
-*
-***************************************************************************
-*
-* IN     : ---
-*
-* OUT    : ---
-*
-* RETURN : ---
-*
-* THROWS : ---
-*
-**************************************************************************/
-SHARED_FUNCTION DWORD os_GetUsedMem()
-{
-   return CurUsedMem;
-}
 
 
 SHARED_FUNCTION DWORD os_rand(DWORD start, DWORD end)
@@ -335,11 +255,9 @@ SHARED_FUNCTION DLLHANDLE os_LoadLibrary(char * file)
    {
       //GNU-C on Windows build DLL with prefix "libxxxxx" (like Linux)
       //try to load this library with this prefix too...
-      char buffer[30];
-      memset(buffer,0,sizeof(buffer));
-      strcpy(buffer,"lib");
-      strncat(buffer,file,sizeof(buffer)-1);
-      h = LoadLibrary(buffer);
+      char buffer[4096];
+      if (snprintf(buffer,sizeof(buffer),"lib%s",file) < (int)sizeof(buffer))
+         h = LoadLibrary(buffer);
    }
 	return h;
 }
@@ -380,14 +298,14 @@ SHARED_FUNCTION void os_Debug(DWORD debugLevel, char * format, ...)
       char buffer[255];
 
       va_start(args,format);
-      vsprintf(buffer,format,args);
+      vsnprintf(buffer,sizeof(buffer),format,args);
 
       //to Win32 Debug API
       OutputDebugString(buffer);
 
       //errors always to stderr too...
       if (debugLevel & VERBOSE_ERROR)
-         fprintf( stderr, buffer );
+         fputs(buffer, stderr);
 
       //debugging to debug file?
       if (output)
@@ -553,7 +471,7 @@ SHARED_FUNCTION void os_cleanup( void )
    {
       //first mark it as invalid and then close the handle
       DebugOutputHandle = NULL;
-      fclose(f);
+      if (f != stderr && f != stdout) fclose(f);
    }
 }
 

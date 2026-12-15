@@ -75,7 +75,11 @@
 //The delay time for the scheduler
 #define YASDI_SCHEDULER_DELAY_TIME 30
 
+#ifdef __FreeBSD__
+#define OS_ID_STRING "FreeBSD"
+#else
 #define OS_ID_STRING "Linux"
+#endif
 
 //path separator character
 #define PATH_DELIM '/'

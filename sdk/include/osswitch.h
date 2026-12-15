@@ -5,7 +5,7 @@
 
 
 //include System dep. files here...
-#if defined ( linux )
+#if defined(__linux__) || defined(__FreeBSD__)
 #include "os_linux.h"    //Linux
 #elif defined( _WIN32_WCE )
 #include "os_WinCE.h"    //Windows CE

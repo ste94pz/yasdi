@@ -185,3 +185,13 @@ EXPORTS
    TMemPool_AllocElem
    TMemPool_Init
    
+
+   TSchedule_UsesWorkerThread
+   TSchedule_InitPaused
+   TSMAData_CancelPendingRequests
+   TMemPool_Free
+   TMemPool_FreeElem
+   Tools_PathAddSized
+   TTask_Init2
+   TMap_Destructor
+   TNetPacketManagement_FreeBuffer

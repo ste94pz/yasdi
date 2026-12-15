@@ -64,6 +64,7 @@
 int dBytesReadTotal = 0;
 int (*RegisterDevice)(TDevice * newdev);
 TOnDriverEvent SendEventCallback;
+static TDevice *instances[8];
 
 #ifdef DEBUG
 int lastCreatedDriverID = 0;
@@ -131,7 +132,7 @@ BOOL serial_open(TDevice * dev)
                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
                           0);
 
-   if ((int)(me->fd) != HFILE_ERROR)
+   if (me->fd != INVALID_HANDLE_VALUE)
    {
       DCB dcb = {0};					      // instance for setting for a serial
     										      // communications device
@@ -218,7 +219,7 @@ void serial_close(TDevice * dev)
 {
    INSTANCE_PTR(dev,struct TSerialWindowsPriv *);
 
-   if ((HANDLE)me->fd != (HANDLE)HFILE_ERROR)
+   if (me->fd != INVALID_HANDLE_VALUE)
    {
       //No Events anymore...
       SetCommMask(me->fd, 0);
@@ -234,7 +235,7 @@ void serial_close(TDevice * dev)
       CloseHandle(me->osReader.hEvent);
 
       CloseHandle(me->fd);
-      (HANDLE)me->fd = (HANDLE)HFILE_ERROR;
+      me->fd = INVALID_HANDLE_VALUE;
    }
 
 	/* device in state offline now */
@@ -552,7 +553,8 @@ void serial_destroy(TDevice * dev)
 {
  	INSTANCE_PTR(dev,struct TSerialWindowsPriv *);
    assert( me );
-   free( me );
+   free(me);
+   free(dev);
 }
 
 
@@ -612,7 +614,7 @@ TDevice * serial_create(DWORD dUnit)
       interfaces->priv = priv;
       interfaces->DeviceState = DS_OFFLINE;
 
-      (HANDLE)priv->fd = (HANDLE)HFILE_ERROR;
+      priv->fd = INVALID_HANDLE_VALUE;
       priv->dBytesSendTotal = 0;
 
       /*
@@ -656,13 +658,14 @@ TDevice * serial_create(DWORD dUnit)
       /*
       ** register this new device in the higher layer
       */
-      (*RegisterDevice)( interfaces );
+      if ((*RegisterDevice)(interfaces) != PHY_OK) { serial_destroy(interfaces); return NULL; }
 
       #ifdef DEBUG
       lastCreatedDriverID = interfaces->DriverID;
       #endif
    }
 
+   else { free(interfaces); free(priv); return NULL; }
    return interfaces;
 
 }
@@ -695,7 +698,7 @@ void  serial_CreateAll()
       /* In Profile eingetragen? */
 		if (TRepository_GetIsElementExist(ConfigPath))
 		{
-         serial_create(i);
+         instances[i-1] = serial_create(i);
 		}
    }
 
@@ -747,6 +750,12 @@ SHARED_FUNCTION int InitYasdiModule(void * RegFuncPtr,
 **************************************************************************/
 SHARED_FUNCTION void CleanupYasdiModule(void)
 {
+   int i;
+   for (i = 0; i < 8; i++)
+   {
+      if (instances[i]) { serial_close(instances[i]); serial_destroy(instances[i]); }
+      instances[i] = NULL;
+   }
    YASDI_DEBUG((VERBOSE_HWL,"Cleanup module Yasdi-Serial-Driver...\n"));
 }
 #endif /* MODULE */
