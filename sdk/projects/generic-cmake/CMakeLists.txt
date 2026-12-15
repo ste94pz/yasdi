@@ -4,23 +4,16 @@
 #
 #
 
-CMAKE_MINIMUM_REQUIRED(VERSION 3.12)
+CMAKE_MINIMUM_REQUIRED(VERSION 3.20)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-
-#needed for CMAKE version 2.6 to supress warnings 
-#when linking against wsock32 lib...
-IF(COMMAND CMAKE_POLICY)
-ENDIF(COMMAND CMAKE_POLICY)
-
-
 
 #
 # Define some build options
 #
 OPTION( YASDI_DRIVER_SERIAL  "Building the Serial driver"                 on)
 OPTION( YASDI_DRIVER_IP      "Building the Ethernet/UDP driver"           on)
-OPTION( YASDI_DRIVER_TCP     "Building the TCP driver"                    off)
+
 OPTION( YASDI_UNITTEST       "Building the software unit tests"          off)
 OPTION( YASDI_DEBUG_OUTPUT   "Building YASDI with debug output"           off)
 #OPTION( YASDI_DRIVER_BT      "Building the Bluetooth driver"             off)
@@ -28,17 +21,12 @@ OPTION( YASDI_DEBUG_OUTPUT   "Building YASDI with debug output"           off)
 
 # Hide some options
 MARK_AS_ADVANCED(YASDI_DEBUG_OUTPUT)
-MARK_AS_ADVANCED(YASDI_DRIVER_TCP)
+
 MARK_AS_ADVANCED(YASDI_UNITTEST)
 MARK_AS_ADVANCED(EXECUTABLE_OUTPUT_PATH)
 MARK_AS_ADVANCED(LIBRARY_OUTPUT_PATH)
 
-# Use of c++ or not
-if (YASDI_CPPMASTERLIB)
-   PROJECT( yasdi C CXX)
-else (YASDI_CPPMASTERLIB)
-   PROJECT(yasdi C)
-endif (YASDI_CPPMASTERLIB)
+PROJECT(yasdi C)
 
 # Legacy Amiga-style list sentinels alias TMinList as TMinNode.
 # Keep this explicit until the list representation can be migrated safely.
@@ -139,29 +127,10 @@ if (UNIX)
 endif (UNIX)
 
 
-#
-# The Bluetooth driver
-#
-if(YASDI_DRIVER_BT)
-   INCLUDE(bluetooth.cmake)
-endif(YASDI_DRIVER_BT)
-
-
-#
-# The pure TCP driver
-#
-if(YASDI_DRIVER_TCP)
-   INCLUDE(tcp_driver.cmake)
-endif(YASDI_DRIVER_TCP)
-
-   
-
-
-#
-# The optional c++ language mapping for master lib
-#
-set(cpp_lib_src ../../libs++/libyasdimaster++.cpp)
-
+# These optional modules were not shipped in the SDK.
+if(YASDI_DRIVER_BT OR YASDI_DRIVER_TCP OR YASDI_CPPMASTERLIB)
+   message(FATAL_ERROR "The optional Bluetooth, TCP and C++ modules are not included in this SDK")
+endif()
 
 #
 # The demo program "yasdishell"
@@ -223,18 +192,8 @@ if (CMAKE_COMPILER_IS_GNUCC)
       # So add windows RC support here...
       #
       ENABLE_LANGUAGE(RC)
-      SET(CMAKE_RC_COMPILER "windres")
-      FIND_PROGRAM( H windres )
-      IF(NOT H)
-         MESSAGE(FATAL "Can't find 'windres' in path. Please reinstall Mingw!")
-      endif(NOT H)
-      SET(CMAKE_RC_COMPILER ${H} )
-      #MESSAGE( "RC Compiler:" ${CMAKE_RC_COMPILER} )
-      SET(CMAKE_RC_COMPILE_OBJECT
-          "<CMAKE_RC_COMPILER> --output-format=COFF -I=${CMAKE_CURRENT_SOURCE_DIR}/../../include <FLAGS> -i <SOURCE> -o <OBJECT> ")
-
       # Export all functions with "_" prefix...
-      SET(CMAKE_LD_FLAGS "-Wl,--add-stdcall-alias -Wl,--enable-stdcall-fixup")
+      add_link_options(-Wl,--add-stdcall-alias -Wl,--enable-stdcall-fixup)
       # On Windows with GCC the version info seams not to work. Do it by hand here
       SET(version_info_rc ../../include/yasdi_version.rc)
       # shared libs are prefixed with "lib" on windows and gcc. Why? I don't want them. Remove prefix..
@@ -272,6 +231,13 @@ CONFIGURE_FILE(${CMAKE_CURRENT_SOURCE_DIR}/incprj/project.h.in
 add_library(yasdi            SHARED ${yasdisrc}        ${version_info_rc})
 TARGET_LINK_LIBRARIES(yasdi  ${needed_libs}   )
 SET_TARGET_PROPERTIES(yasdi PROPERTIES LINKER_LANGUAGE C)
+if(APPLE)
+   set(CMAKE_INSTALL_RPATH "@loader_path;@loader_path/../lib")
+   set_target_properties(yasdi PROPERTIES INSTALL_RPATH "${CMAKE_INSTALL_RPATH}")
+elseif(UNIX)
+   set(CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib")
+   set_target_properties(yasdi PROPERTIES INSTALL_RPATH "${CMAKE_INSTALL_RPATH}")
+endif()
 
 add_library(yasdimaster      SHARED ${yasdimaster_src} ${version_info_rc} )
 TARGET_LINK_LIBRARIES(yasdimaster yasdi)
@@ -293,10 +259,6 @@ add_executable(yasdishell           ${shell_src}       ${version_info_rc})
 TARGET_LINK_LIBRARIES(yasdishell yasdimaster)
 SET_TARGET_PROPERTIES(yasdishell PROPERTIES LINKER_LANGUAGE C)
 
-if (YASDI_CPPMASTERLIB)
-   add_library(yasdimaster++ SHARED ${cpp_lib_src}     ${version_info_rc})
-   TARGET_LINK_LIBRARIES(yasdimaster++ yasdimaster)
-endif(YASDI_CPPMASTERLIB)
 
 if (YASDI_UNITTEST AND UNIX)
    add_executable(core_regression ../../testunits/core_regression.c)
@@ -305,11 +267,24 @@ if (YASDI_UNITTEST AND UNIX)
    set_tests_properties(core_regression PROPERTIES ENVIRONMENT
       "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;DYLD_FALLBACK_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>")
    if (TARGET yasdi_drv_serial)
+      add_executable(lifecycle_regression ../../testunits/lifecycle_regression.c)
+      target_link_libraries(lifecycle_regression yasdimaster yasdi)
+      if(TARGET yasdi_drv_ip)
+         target_compile_definitions(lifecycle_regression PRIVATE YASDI_TEST_IP)
+      endif()
+      add_test(NAME lifecycle_regression COMMAND lifecycle_regression)
+      set_tests_properties(lifecycle_regression PROPERTIES TIMEOUT 30)
+      set_tests_properties(lifecycle_regression PROPERTIES ENVIRONMENT
+         "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;DYLD_FALLBACK_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>")
       find_package(Python3 REQUIRED COMPONENTS Interpreter)
       add_test(NAME serial_smoke COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/../../testunits/serial_smoke.py
          $<TARGET_FILE_DIR:yasdishell>)
       set_tests_properties(serial_smoke PROPERTIES TIMEOUT 60)
+      add_test(NAME serial_reconnect COMMAND ${Python3_EXECUTABLE}
+         ${CMAKE_CURRENT_SOURCE_DIR}/../../testunits/serial_reconnect.py
+         $<TARGET_FILE_DIR:yasdishell>)
+      set_tests_properties(serial_reconnect PROPERTIES TIMEOUT 30)
    endif()
 endif()
 
@@ -330,8 +305,8 @@ endforeach()
 
 # Add the Windows def files to export only some functions of the libs
 IF(MINGW)
-   SET_TARGET_PROPERTIES( yasdi            PROPERTIES LINK_FLAGS ${yasdi_lib_def} )
-   SET_TARGET_PROPERTIES( yasdimaster      PROPERTIES LINK_FLAGS ${yasdi_master_lib_def} )
+   target_sources(yasdi PRIVATE ${yasdi_lib_def})
+   target_sources(yasdimaster PRIVATE ${yasdi_master_lib_def})
 ENDIF(MINGW)
 
 
