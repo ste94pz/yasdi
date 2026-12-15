@@ -25,6 +25,7 @@ SHARED_FUNCTION void TMinQueue_Init(TMinQueue * queue)
 {
    INITLIST( &queue->messageQueue  );
    queue->waitingTask = NULL;
+   queue->waitingTimer = NULL;
 }
 
 SHARED_FUNCTION void TMinQueue_AddMsg     (TMinQueue * queue, TMinNode * node)
@@ -32,7 +33,6 @@ SHARED_FUNCTION void TMinQueue_AddMsg     (TMinQueue * queue, TMinNode * node)
    /* insert element in list only thread save... */
    os_thread_MutexLock( &queue->messageQueue.Mutex );
    ADDTAIL( &queue->messageQueue, node );
-   os_thread_MutexUnlock( &queue->messageQueue.Mutex ); 
    //if an yasdi task want's to be signaled do it now
    if (queue->waitingTask)
    {
@@ -42,6 +42,7 @@ SHARED_FUNCTION void TMinQueue_AddMsg     (TMinQueue * queue, TMinNode * node)
    {
       TMinTimer_Signal(queue->waitingTimer);
    }
+   os_thread_MutexUnlock(&queue->messageQueue.Mutex);
    
 }
 
@@ -61,17 +62,23 @@ SHARED_FUNCTION TMinNode * TMinQueue_GetMsg     (TMinQueue * queue)
 
 SHARED_FUNCTION void TMinQueue_AddListenerTask(TMinQueue * queue, TTask * t)
 { 
-   queue->waitingTask = t; 
+   os_thread_MutexLock(&queue->messageQueue.Mutex);
+   queue->waitingTask = t;
+   os_thread_MutexUnlock(&queue->messageQueue.Mutex);
 };
 
 SHARED_FUNCTION void TMinQueue_AddListenerTimer(TMinQueue * queue, TMinTimer * t)
 { 
-   queue->waitingTimer = t; 
+   os_thread_MutexLock(&queue->messageQueue.Mutex);
+   queue->waitingTimer = t;
+   os_thread_MutexUnlock(&queue->messageQueue.Mutex);
 };
 
 SHARED_FUNCTION void TMinQueue_RemoveAll(TMinQueue * queue)
 {
+   os_thread_MutexLock(&queue->messageQueue.Mutex);
    CLEARLIST(&queue->messageQueue);
+   os_thread_MutexUnlock(&queue->messageQueue.Mutex);
 }
 
 

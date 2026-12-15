@@ -86,7 +86,7 @@ void TMasterCmd_Init( TMasterCmdReq * me, TMasterCmdType type)
 {
    me->CmdType        = type;
    me->OnEnd          = NULL;
-   me->isResultValid  = FALSE;
+   atomic_init(&me->isResultValid, FALSE);
    me->synconlinesend  = FALSE;
    
    //Set default values for YASDI Bus Driver ID 
@@ -127,7 +127,7 @@ TMasterCmdResult TMasterCmd_WaitFor( TMasterCmdReq * me )
 {
    /* Zur Zeit einfach polling...*/
    /* Wenn kein Scheduling stattfindet, dann nicht mehr warten */
-   while( !me->isResultValid && TSchedule_IsScheduling() )
+   while( !atomic_load_explicit(&me->isResultValid, memory_order_acquire) && TSchedule_IsScheduling() )
    {
       #ifdef YASDI_NO_THREADS
       TSchedule_MainExecute();
@@ -136,7 +136,7 @@ TMasterCmdResult TMasterCmd_WaitFor( TMasterCmdReq * me )
       os_thread_sleep( YASDI_SCHEDULER_DELAY_TIME );
    }
 
-   return me->Result;
+   return atomic_load_explicit(&me->isResultValid, memory_order_acquire) ? me->Result : MCS_ABORT;
 }
 
 void TSMADataCmd_ChangeState( TMasterCmdReq * me, TMasterState * newstate )

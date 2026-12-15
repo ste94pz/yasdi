@@ -89,9 +89,6 @@ static TTask MasterTask;
 
 int TSMADataMaster_GetCurrCountMasterCmds( void );
 
-static TMinTimer MasterReactivateTimer; /* Ein Task (eigentlich ein Timer), der im
-                                        State "Controller" Zeit "verbraet", wenn
-                                        nichts zu tun ist */
 
 static TDriverEventListener MasterEventListener; /* The Event Listener .... */
 static TMinList APIEventListnerList; //List of MasterAPI Event Listeners...
@@ -187,9 +184,7 @@ void TSMADataMaster_Constructor()
    //init lis of api event listsners...
    INITLIST(&APIEventListnerList);
 
-   //if new Master commands are inserted signal the idle timer 
-   //task to speed up waiting
-   TMinQueue_AddListenerTimer( &Master.MasterCmdQueue, &MasterReactivateTimer);
+   /* MasterTask already polls the queue on every scheduler iteration. */
 
 
    /* Register myself at the SMAData layer to get events */
@@ -648,8 +643,8 @@ char * TSMADataMaster_DecodeMasterCmd(struct _TMasterCmdReq * Cmd)
 int TSMADataMaster_AddCmd( struct _TMasterCmdReq * Cmd )
 {  
    YASDI_DEBUG(( VERBOSE_MASTER | VERBOSE_BUGFINDER, 
-                 "TSMADataMaster::AddCmd( %s, 0x%x ):  Command queued...\n", 
-                 TSMADataMaster_DecodeMasterCmd(Cmd), Cmd )); 
+                 "TSMADataMaster::AddCmd( %s, %p ):  Command queued...\n",
+                 TSMADataMaster_DecodeMasterCmd(Cmd), (void *)Cmd ));
 
    /* Add command into queue of new unworked commands */
    Cmd->Result = MCS_NONE;
@@ -674,25 +669,18 @@ void TSMADataMaster_CmdEnds(TMasterCmdReq * CurCmd, TMasterCmdResult Result)
    //Remove master command from list of currently working commands...
    REMOVE( &CurCmd->Node ); //internal list of commands, no threads...
 
-	/* Master Komando bearbeitet => Kommando beenden ...*/
-	CurCmd->Result = Result;
-   CurCmd->isResultValid = TRUE; 
-   
-   /* The other Thread is now deleting this master command!!!! */
-   
-    YASDI_DEBUG(( VERBOSE_MASTER | VERBOSE_BUGFINDER, 
-                 "TSMADataMaster::CmdEnds( %s, 0x%x )...\n", 
-                 TSMADataMaster_DecodeMasterCmd(CurCmd), CurCmd )); 
+   CurCmd->Result = Result;
+   YASDI_DEBUG((VERBOSE_MASTER | VERBOSE_BUGFINDER,
+               "TSMADataMaster::CmdEnds( %s, %p )...\n",
+               TSMADataMaster_DecodeMasterCmd(CurCmd), (void *)CurCmd));
 
-	/* jump to master command callback if needed */
-	if (CurCmd->OnEnd)
-		CurCmd->OnEnd( CurCmd );
-      
-   //TODO:
-   //Maybe here is an race condition!
-   //Command is freed by another thread when "CurCmd->Result" is set to something!!
-   //but the callback function is called after this! 
-   
+   /* A callback owns the asynchronous command and may recycle it.
+    * A synchronous waiter can recycle it as soon as the result is published. */
+   if (CurCmd->OnEnd)
+      CurCmd->OnEnd(CurCmd);
+   else
+      atomic_store_explicit(&CurCmd->isResultValid, TRUE, memory_order_release);
+
    //check for next master comannds...
    TSMADataMaster_DoMasterCmds();
 }
@@ -744,7 +732,7 @@ void TSMADataMaster_DoMasterCmds( void )
       decodedMcCmd = TSMADataMaster_DecodeMasterCmd(cmdreq);
       YASDI_DEBUG(( VERBOSE_MASTER | VERBOSE_BUGFINDER,
                     "TSMADataMaster::DoMasterCmds()"
-                    " Starting master command %s, 0x%x ...\n", decodedMcCmd, cmdreq ));
+                    " Starting master command %s, %p ...\n", decodedMcCmd, (void *)cmdreq ));
       }      
       #endif
       

@@ -53,13 +53,13 @@ int getch ( void );
 **************************************************************************/
 
 
-BOOL bReceiverThreadStarted = false;      /* Flag wird vom Thread gesetzt, und */
+static _Atomic BOOL bReceiverThreadStarted = false;      /* Flag wird vom Thread gesetzt, und */
                                           /* Zeigt an, dass er losgelaufen ist...*/
-static BOOL bReceiverThreadStop = false;         /* Main-Thread beenden? */
-BOOL bScheduling = true;                  /* Verarbeitung der Tasks nicht erlaubt? */
+static _Atomic BOOL bReceiverThreadStop = false;         /* Main-Thread beenden? */
+static _Atomic BOOL bScheduling = true;                  /* Verarbeitung der Tasks nicht erlaubt? */
                                           /* (==0 => nicht erlaubt, ==1 => erlaubt) */
 static TMinList TaskList;
-static THREAD_HANDLE dScheduleThread = 0; /* das Handle des EINEN Yasdi-Threads */
+static _Atomic(THREAD_HANDLE) dScheduleThread = 0; /* das Handle des EINEN Yasdi-Threads */
 static TMinList TimerList;                   /* Liste aller laufenden Yasdi-Timer... */
 BOOL bThreadSupport;                      //Thread Support ?(runtime)
 
@@ -82,7 +82,7 @@ void TSchedule_SchedulerMainThreadLoop( DWORD param );
 ***** IMPLEMENTATION ******************************************************
 **************************************************************************/
 
-SHARED_FUNCTION void TSchedule_Constructor ( void )
+void TSchedule_InitPaused(void)
 {
    //Init Lists
    INITLIST( &TimerList );
@@ -91,7 +91,14 @@ SHARED_FUNCTION void TSchedule_Constructor ( void )
    //Check for thread support ("NoThread" is set when no threads used...)
    bThreadSupport = !TRepository_GetElementInt("Misc.NoThread",FALSE);
 
-   //start scheduling   
+   bScheduling = true;
+   bReceiverThreadStarted = false;
+   bReceiverThreadStop = false;
+}
+
+SHARED_FUNCTION void TSchedule_Constructor(void)
+{
+   TSchedule_InitPaused();
    TSchedule_DoScheduling();
 }
 
@@ -120,9 +127,9 @@ SHARED_FUNCTION void TSchedule_DoScheduling()
    ** Create Scheduling-Thread and let him run...
    */
    
-   bReceiverThreadStop = false;
    if (dScheduleThread == 0)
    {
+      bReceiverThreadStop = false;
       //Thread erzeugen und starten...
       dScheduleThread = os_thread_create( TSchedule_SchedulerMainThreadLoop, 0 /*userData unused*/ );
    }
@@ -200,13 +207,13 @@ SHARED_FUNCTION void TSchedule_MainExecute( void )
       {
          curTime = os_GetSystemTime(NULL);
          /* this task must be scheduled? (is signaled or in timeslice ?) */
-         if (  CurService->signaled ||
-               TTask_GetTimeInterval( CurService ) == 0 || //ZERO=> schedule as soon as possible.. 
-               ( TTask_GetLastActivate( CurService ) +
-                TTask_GetTimeInterval( CurService ) ) <= curTime )
+         if (atomic_exchange(&CurService->signaled, FALSE) ||
+             TTask_GetTimeInterval(CurService) == 0 ||
+             (TTask_GetTimeInterval(CurService) != TF_INTERVAL_ETERNITY &&
+              (DWORD)(curTime - TTask_GetLastActivate(CurService)) >=
+                 TTask_GetTimeInterval(CurService)))
          {
             iCalledTasks++;
-            CurService->signaled = FALSE;
             TTask_SetLastActivate( CurService, curTime );
             (CurService->TaskFunc)( NULL );
          }
@@ -230,7 +237,7 @@ SHARED_FUNCTION void TSchedule_MainExecute( void )
 //function is also called with other thread!
 void TTask_Signal(TTask * me)
 {
-   me->signaled = TRUE;
+   atomic_store(&me->signaled, TRUE);
 }
 
 
@@ -462,6 +469,7 @@ SHARED_FUNCTION void TTask_Init(TTask * me)
 {
    assert(me);
    memset(me, 0, sizeof(TTask));
+   atomic_init(&me->signaled, FALSE);
 }
 
 DWORD TTask_GetLastActivate(TTask * me)
@@ -483,6 +491,7 @@ SHARED_FUNCTION void TTask_Init2(TTask * me,
 {
    assert(me);
    memset(me, 0, sizeof(TTask));
+   atomic_init(&me->signaled, FALSE);
    me->dwTimeInterval = intervaltime;
    me->TaskFunc       = TaskFunction;
 }

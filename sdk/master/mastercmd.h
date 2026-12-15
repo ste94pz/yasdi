@@ -23,6 +23,7 @@
 #define ___MASTERCMD_H___
 
 #include "os.h"
+#include <stdatomic.h>
 #include "timer.h"
 #include "iorequest.h"
 #include "netdevice.h"
@@ -72,7 +73,7 @@ typedef struct _TMasterCmdReq
    TMinNode Node;               /* for linking ...                               */
    TMasterCmdType CmdType;   /* the command type                              */
    TMasterCmdResult Result;  /* the current result (status) of this command   */
-   BOOL isResultValid;       // mark the "result" as valid or not. Used when waiting for cmd...
+   _Atomic BOOL isResultValid;       // mark the "result" as valid or not. Used when waiting for cmd...
    struct _TMasterState * State;  /* the current state of this master command */
    struct _TIORequest   * IOReq;  //the iorequest for this command
    

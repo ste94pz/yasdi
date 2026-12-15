@@ -23,6 +23,7 @@
 #define SCHEDULE_H
 
 #include "timer.h"
+#include <stdatomic.h>
 
 //Task Flags
 enum { 
@@ -45,7 +46,7 @@ struct _TTask
 	//public
 		void (*TaskFunc)(void * UserVal);
 		DWORD dFlags;
-      BOOL signaled;                //Is Thread signaled?
+      _Atomic BOOL signaled;                //Is Thread signaled?
 };
 typedef struct _TTask TTask;
 
@@ -67,6 +68,7 @@ SHARED_FUNCTION void TTask_Init2(TTask * me,
 
 /* public */
 SHARED_FUNCTION void TSchedule_Constructor( void );
+void TSchedule_InitPaused(void);
 SHARED_FUNCTION void TSchedule_Destructor( void );
 SHARED_FUNCTION void TSchedule_DoScheduling( void );
 SHARED_FUNCTION void TSchedule_StopScheduling( void );

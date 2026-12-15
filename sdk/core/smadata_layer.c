@@ -39,6 +39,8 @@
 ***************************************************************************/
 #include "os.h"
 
+static void TSMAData_OnReqTimeout_callback(void *context);
+
 #include "debug.h"
 #include "smadef.h"
 #include "device.h"
@@ -155,7 +157,7 @@ void printIORequestList(TMinList * IORequestList)
 SHARED_FUNCTION void TSMAData_constructor()
 {
    /* Funktion Scheduler erzeugen */
-   TSchedule_Constructor();
+   TSchedule_InitPaused();
 
    /* Initialize all lists */
    INITLIST( &IORequestList );
@@ -942,7 +944,7 @@ void TSMAData_StartIORequestNow( TIORequest * reqToStart )
       if (reqToStart->TimeOut)
       {
          TMinTimer_SetTime(      &reqToStart->Timer, reqToStart->TimeOut );
-         TMinTimer_SetAlarmFunc( &reqToStart->Timer, (VoidFunc)TSMAData_OnReqTimeout, (void*)reqToStart);
+         TMinTimer_SetAlarmFunc( &reqToStart->Timer, TSMAData_OnReqTimeout_callback, (void*)reqToStart);
          TMinTimer_Start(        &reqToStart->Timer );
       }
       else
@@ -1062,6 +1064,11 @@ SHARED_FUNCTION void TSMAData_SendRequest( TIORequest * req)
                    ********************************************************
                    PRUESSING, 14.05.2001, 1.0, Created
 **************************************************************************/
+static void TSMAData_OnReqTimeout_callback(void *context)
+{
+   TSMAData_OnReqTimeout((TIORequest *)context);
+}
+
 SHARED_FUNCTION void TSMAData_OnReqTimeout( TIORequest * req )
 {
    YASDI_DEBUG((VERBOSE_SMADATALIB,"TSMAData::OnReqTimeout()...\n"));

@@ -51,12 +51,12 @@
 *** L O C A L E ***********************************************************
 **************************************************************************/
 
-static BOOL bIsMasterLibInit = false;      /* MasterLibrary initialized? (and not shutdown?) */
+static _Atomic BOOL bIsMasterLibInit = false;      /* MasterLibrary initialized? (and not shutdown?) */
 static BOOL checkValueRangeSettingChannel = true; /* should the channel value range be check while 
                                                      setting parameter? (default: YES) */
 
-static TMasterCmdReq * DevDetectionReq = NULL; //master command while device detection
-static BOOL bStopDevDetection = FALSE;         //Flag when device detection should be stopped
+static _Atomic(TMasterCmdReq *) DevDetectionReq = NULL; //master command while device detection
+static _Atomic BOOL bStopDevDetection = FALSE;         //Flag when device detection should be stopped
 
 static void GetValueSyncCallback(struct _TMasterCmdReq * req);
 static int libResolveHandles(DWORD devHandle, DWORD chanHandle, 
@@ -126,7 +126,7 @@ SHARED_FUNCTION int GetDeviceName( DWORD DevHandle, char * DestBuffer, int len)
       char * NamePtr = TNetDevice_GetName( dev );
       int iSize = min( len, (int)strlen( NamePtr ) );
 
-      strncpy( DestBuffer, NamePtr, iSize);
+      memcpy(DestBuffer, NamePtr, iSize);
       DestBuffer[iSize] = 0;
       return res; //OK
    }
@@ -160,7 +160,7 @@ SHARED_FUNCTION int GetDeviceType(DWORD DevHandle, char * DestBuffer, int len)
    	char * NamePtr = TNetDevice_GetType( dev );
    	int iSize = min( len, (int)strlen( NamePtr ) );
 
-   	strncpy( DestBuffer, NamePtr, iSize);
+      memcpy(DestBuffer, NamePtr, iSize);
    	DestBuffer[iSize] = 0;
    	return YE_OK;
    }
@@ -690,7 +690,7 @@ SHARED_FUNCTION int GetChannelValueAsync(DWORD dChannelHandle,
          ** Dies koente ein reiner Archivkanal sein, wie vom SBC...
          ** Kein Abbruch, aber liefere keinen Wert zurueck...
          */
-         //goto ErrInvalid;
+         return YE_CHAN_TYPE_MISMATCH;
       }
 
 
@@ -1291,8 +1291,8 @@ static void DeviceDetectionOnEndCB(struct _TMasterCmdReq * mc)
 
    iDevsToSearch = mc->wDetectDevMax;
    State         = mc->Result; //Fehlercode holen...
-   TMasterCmdFactory_FreeMasterCmd( mc ); //free master command
    DevDetectionReq = NULL;
+   TMasterCmdFactory_FreeMasterCmd( mc ); //free master command
 
    //Ende, wenn:
    // -  Anzahl der Geraete gefunden wurde ODER
@@ -1446,6 +1446,7 @@ SHARED_FUNCTION int yasdiMasterInitialize(const char * iniFile,
    {
       /* Initialisiere die Yasdi-Library, Parameter durchreichen... */
       iRes = yasdiInitialize(iniFile, pDriverNum);
+      if (iRes == -2) return iRes;
 
       YASDI_DEBUG(( VERBOSE_MESSAGE,
                     "YASDI Master Library V" LIB_YASDI_VERSION_FULL " (%s)\n"
@@ -1453,6 +1454,9 @@ SHARED_FUNCTION int yasdiMasterInitialize(const char * iniFile,
                     "Compile time: " __TIME__  " " __DATE__ "\n\n",
                     os_GetOSIdentifier()));
 
+
+      /* Do not mutate task/list state while the core worker is running. */
+      BOOL wasFrozen = TSchedule_Freeze(TRUE);
 
       /* Anlage-Objekt initialisieren... */
       TPlant_Constructor();
@@ -1466,6 +1470,8 @@ SHARED_FUNCTION int yasdiMasterInitialize(const char * iniFile,
       /* Die Wertebereichsueberpruefung optional abschalten */
       checkValueRangeSettingChannel =
          TRepository_GetElementInt( "Misc.checkValueRange", 1 /* true*/ );
+
+      TSchedule_Freeze(wasFrozen);
 
    }
 
@@ -2074,9 +2080,9 @@ static int libResolveHandles(DWORD devHandle, DWORD chanHandle,
 		return YE_SHUTDOWN;
 	
 	//resolve device handle...
-	if (dev && devHandle != INVALID_HANDLE)
+	if (dev)
 	{
-		*dev = TObjManager_GetRef( devHandle  );
+		*dev = devHandle == INVALID_HANDLE ? NULL : TObjManager_GetRef(devHandle);
 		if (*dev == NULL)
 		{
 			YASDI_DEBUG((VERBOSE_LIBRARY,
@@ -2087,9 +2093,9 @@ static int libResolveHandles(DWORD devHandle, DWORD chanHandle,
 	}
 	
 	//resolve channel handle...
-	if (chan && chanHandle != INVALID_HANDLE)
+	if (chan)
 	{
-		*chan = TObjManager_GetRef( chanHandle );
+		*chan = chanHandle == INVALID_HANDLE ? NULL : TObjManager_GetRef(chanHandle);
 		if (*chan == NULL)
 		{
 			YASDI_DEBUG((VERBOSE_LIBRARY,
