@@ -64,10 +64,10 @@ TNetDevice * TNetDevice_Constructor(char * Type, DWORD SerNr, WORD NetAddr)
 		me->RemDev				= TNetDevice_RemDev;
 
 		/* Membervariablen */
-		strncpy(me->Type,    Type, sizeof(me->Type));
+		snprintf(me->Type, sizeof(me->Type), "%s", Type);
 		me->SerNr   = SerNr;
 		me->NetAddr = NetAddr;
-		sprintf(me->Name, "%s SN:%lu",Type, (unsigned long)SerNr);
+		snprintf(me->Name, sizeof(me->Name), "%s SN:%lu", me->Type, (unsigned long)SerNr);
 
 		/* Handle fuer dieses Objekt besorgen */
 		me->Handle = TObjManager_CreateHandle( me );
@@ -415,6 +415,7 @@ void THandleList_Destructor( THandleList * me )
 			os_free(me->HandleList);
 			me->HandleList = NULL;
 		}
+      os_free(me);
 	}
 }
 		
@@ -530,6 +531,7 @@ void TDeviceList_Destructor	( TDeviceList * me )
 		/* Vorgaenger der Liste zerstoeren... */
 		THandleList_Destructor( me->DevList );
 		me->DevList = NULL;
+      os_free(me);
 	}
 }
 

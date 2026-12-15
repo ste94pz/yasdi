@@ -128,9 +128,9 @@ TChannel * TChanFactory_GetChannel(BYTE Index, WORD cType, WORD nType,
    
    //build an comparable channel
    //(trim all strings!!!!!)
-   strncpy(n,name,sizeof(n));
+   memcpy(n, name, strnlen(name, sizeof(n)-1));
    Trim(n,strlen(n));
-   strncpy(u,unit,sizeof(u));
+   memcpy(u, unit, strnlen(unit, sizeof(u)-1));
    Trim(u,strlen(u));
    blaupauseKanal->wCType = cType;
    blaupauseKanal->bCIndex= Index;
@@ -246,11 +246,11 @@ TChannel * TChannel_Constructor(BYTE Index, WORD cType, WORD nType, WORD Level,
    TChannel * me;
 
    //trim name string
-   strncpy(c,name,sizeof(c));
+   memcpy(c, name, strnlen(name, sizeof(c)-1));
    Trim(c,strlen(c));
 
    //trim unit string
-   strncpy(u,unit,sizeof(u));
+   memcpy(u, unit, strnlen(unit, sizeof(u)-1));
    Trim(u,strlen(u));
 
    me = os_malloc(sizeof(TChannel));
@@ -266,13 +266,13 @@ TChannel * TChannel_Constructor(BYTE Index, WORD cType, WORD nType, WORD Level,
       me->wNType  = nType;
       me->wLevel  = Level;
       me->Name = os_malloc(strlen(c)+1);
-      strncpy( me->Name, c, strlen(c)+1);
+      memcpy(me->Name, c, strlen(c)+1);
 
       //Some Channels does nit have an unit string
       if (strlen(u)>0)
       {
          me->CUnit = os_malloc(strlen(u)+1);
-         strncpy( me->CUnit, u, strlen(u)+1);
+         memcpy(me->CUnit, u, strlen(u)+1);
       }
       else
          me->CUnit = NULLSTRING; //no unit string...
@@ -509,10 +509,10 @@ int TChannel_ScanUpdateValue(TChannel * me, struct _TNetDevice * dev, TVirtBuffe
    TVirtBuffer dst;
    void * value;
    
-   WORD wVal;
-   DWORD dwVal;
-   float fVal;
-   BYTE bVal;
+   WORD wVal = 0;
+   DWORD dwVal = 0;
+   float fVal = 0;
+   BYTE bVal = 0;
 
    assert( me );
 
@@ -522,45 +522,50 @@ int TChannel_ScanUpdateValue(TChannel * me, struct _TNetDevice * dev, TVirtBuffe
    //Read each value (maybe more than one => ArraySize)...
    dst.buffer.b = TChanValRepo_GetValuePtr( dev->chanValRepo,  me->Handle );
    value = dst.buffer.b;
+   if (!value || ArraySize <= 0) {
+      TChannel_SetIsValueValid(me, dev, FALSE);
+      return -1;
+   }
    switch( me->wNType & 0x0f )
    {
       case CH_BYTE:
          dst.size = ArraySize * 1;
          iRes = Tools_CopyValuesFromSMADataBuffer(&dst,src,BYTE_VALUES,ArraySize);
-         bVal = *(BYTE*)value;
+         if (iRes == 0) bVal = *(BYTE*)value;
          break;
       case CH_WORD:
          dst.size = ArraySize * 2;
          iRes = Tools_CopyValuesFromSMADataBuffer(&dst,src,WORD_VALUES,ArraySize);
-         MoveWORD(&wVal, value);
+         if (iRes == 0) MoveWORD(&wVal, value);
          break;
       case CH_DWORD:
          dst.size = ArraySize * 4;
          iRes = Tools_CopyValuesFromSMADataBuffer(&dst,src,DWORD_VALUES,ArraySize);
-         MoveDWORD(&dwVal, value);
+         if (iRes == 0) MoveDWORD(&dwVal, value);
          break;
       case CH_FLOAT4:
          dst.size = ArraySize * 4;
          iRes = Tools_CopyValuesFromSMADataBuffer(&dst,src,FLOAT_VALUES,ArraySize);
-         MoveFLOAT(&fVal, value);
+         if (iRes == 0) MoveFLOAT(&fVal, value);
          break;
       default: return -1;
    }
 
    //Debugging...
    #ifdef DEBUG
+   if (iRes == 0)
    {
       char tmp[100];
       char * cname = TChannel_GetName(me);
       switch( me->wNType & 0x0f )
       {
-         case CH_BYTE:   sprintf(tmp, "%16s = %d (BYTE)\n",   cname, bVal );                 break;
-         case CH_WORD:   sprintf(tmp, "%16s = %d (WORD)\n",   cname, wVal  );                break;
-         case CH_DWORD:  sprintf(tmp, "%16s = %lu (DWORD)\n", cname, (unsigned long)dwVal ); break;
-         case CH_FLOAT4: sprintf(tmp, "%16s = %f (float)\n",  cname, fVal  );                break;
+         case CH_BYTE:   snprintf(tmp, sizeof(tmp), "%16s = %d (BYTE)\n",   cname, bVal );                 break;
+         case CH_WORD:   snprintf(tmp, sizeof(tmp), "%16s = %d (WORD)\n",   cname, wVal  );                break;
+         case CH_DWORD:  snprintf(tmp, sizeof(tmp), "%16s = %lu (DWORD)\n", cname, (unsigned long)dwVal ); break;
+         case CH_FLOAT4: snprintf(tmp, sizeof(tmp), "%16s = %f (float)\n",  cname, fVal  );                break;
          default: assert(false);
       }
-      YASDI_DEBUG((VERBOSE_MASTER, tmp));
+      YASDI_DEBUG((VERBOSE_MASTER, "%s", tmp));
    }
    #endif
    
@@ -776,7 +781,7 @@ double TChannel_GetValue(TChannel * me, TNetDevice * dev, int iValIndex)
    float fVal;
    void * value = TChanValRepo_GetValuePtr(dev->chanValRepo,me->Handle);
 
-   if (iValIndex >= TChannel_GetValCnt(me)) goto err;
+   if (!value || iValIndex < 0 || iValIndex >= TChannel_GetValCnt(me)) goto err;
 
    /* Ist der Kanalwert ueberhaupt gueltig? */
    if (!TChannel_IsValueValid( me, dev )) return 0.0;
@@ -789,7 +794,7 @@ double TChannel_GetValue(TChannel * me, TNetDevice * dev, int iValIndex)
       case CH_WORD :  MoveWORD (&wVal, ((WORD*)  value + iValIndex)); dblValue = wVal;  break;
       case CH_DWORD:  MoveDWORD(&dwVal,((DWORD*) value + iValIndex)); dblValue = dwVal; break;
       case CH_FLOAT4: MoveFLOAT(&fVal, ((float*) value + iValIndex)); dblValue = fVal; break;
-      default: assert( 0 );
+      default: goto err;
    }
    //YASDI_DEBUG((VERBOSE_BUGFINDER,"value is = %lf\n", dblValue));
 

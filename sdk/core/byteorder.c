@@ -118,7 +118,9 @@ DWORD le32ToHost( BYTE * src )
 float le32fToHost( BYTE * src )
 {
    DWORD v = le32ToHost(src);
-   return *(float*)&v;
+   float value;
+   memcpy(&value, &v, sizeof(value));
+   return value;
 }
 
 /**
@@ -136,7 +138,7 @@ void  hostToBe16 ( WORD   val, BYTE * dst)
    dst[0] = (val & 0xff00) >> 8; 
 }
 
-SHARED_FUNCTION void  hostToBe32 ( WORD   val, BYTE * dst)
+SHARED_FUNCTION void  hostToBe32 ( DWORD   val, BYTE * dst)
 {
    dst[3] = (val & 0xff);
    dst[2] = (val & 0xff00) >> 8; 
@@ -160,7 +162,9 @@ void hostToLe32(DWORD val, BYTE * dst)
  */
 void hostToLe32f(float fVal, BYTE * dst)
 {
-   hostToLe32( *(DWORD*)&fVal, dst ); 
+   DWORD bits;
+   memcpy(&bits, &fVal, sizeof(bits));
+   hostToLe32(bits, dst);
 }
 
 /**
@@ -174,9 +178,9 @@ SHARED_FUNCTION WORD  be16ToHost ( BYTE * src )
 
 SHARED_FUNCTION DWORD  be32ToHost ( BYTE * src )
 {
-   return  (src[0] << 24 ) |
-           (src[1] << 16 ) |
-           (src[2] << 8  ) |
+   return  ((DWORD)src[0] << 24 ) |
+           ((DWORD)src[1] << 16 ) |
+           ((DWORD)src[2] << 8  ) |
            (src[3] );   
    
 }
@@ -203,30 +207,18 @@ void WriteFLOAT(BYTE * pDest, float srcVal)
 }
 
 
-WORD GetWORD(const void * ptr)
+WORD GetWORD(const void *ptr)
 {
-   BYTE b[2];
-   BYTE * pb = (void*)ptr;
-   WORD * wVal = (void*)b;
-   POINTER_MUST_EVEN(wVal);
-   b[0] = *pb; ++pb;
-   b[1] = *pb; 
-   
-   return *wVal;
+   WORD value;
+   memcpy(&value, ptr, sizeof(value));
+   return value;
 }
 
-DWORD GetDWORD(const void * ptr)
+DWORD GetDWORD(const void *ptr)
 {
-   BYTE b[5];
-   BYTE * pb = (void*)ptr;
-   DWORD * dwVal = (void*)b;
-   POINTER_MUST_EVEN(dwVal);
-   b[0] = *pb; ++pb;
-   b[1] = *pb; ++pb;
-   b[2] = *pb; ++pb;
-   b[3] = *pb; 
-   
-   return *dwVal;
+   DWORD value;
+   memcpy(&value, ptr, sizeof(value));
+   return value;
 }
 
 /*

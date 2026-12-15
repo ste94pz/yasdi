@@ -56,13 +56,19 @@ static TMemPool pooledEntries;       /* Memory pool of route entries...        *
 
 
 
+static void router_task_callback(void *arg)
+{
+   (void)arg;
+   TRouter_TaskEntryPoint();
+}
+
 void TRouter_constructor()
 {
    INITLIST( &LookupTable );
 
    TTask_Init           ( &RouterTask );
    TTask_SetTimeInterval( &RouterTask, 10 ); 
-   TTask_SetEntryPoint  ( &RouterTask, TRouter_TaskEntryPoint, NULL);
+   TTask_SetEntryPoint  ( &RouterTask, router_task_callback, NULL);
    TSchedule_AddTask    ( &RouterTask );
 
    //currently no entries...
@@ -258,7 +264,7 @@ TRouteTabEntry * TRoute_FindRouteEntry(WORD Addr)
    TRouteTabEntry * CurEntry;
    foreach_f(&LookupTable, CurEntry)
    {
-      if ( (CurEntry->Addr == Addr) )
+      if (CurEntry->Addr == Addr)
       {
          /* da ist er ...*/
          return CurEntry;

@@ -45,7 +45,7 @@
 
 static TLevel currLevel = LEV_1;
 
-static char p1_[] = "Höllenhorst";
+static char p1_[] = "H\xf6" "llenhorst";
 static char p1[]  = {0x2d,0x2b,0x2d,0x4b,0x5d,0x50,0x48,0x4d,0x4f,0x00};
 static char p2_[] = "Himberheinz";
 static char p2[]  = {0x51,0x5c,0x28,0x28,0x00,0x00,0x00,0x00,0x00,0x00};
@@ -97,7 +97,7 @@ BOOL TSecurity_SetNewAccessLevel(char * user, char * passwd)
       y = gtime->tm_year;
       if (y >= 100) y -= 100;
       y2 = gtime->tm_mon+1 + gtime->tm_mday + y;
-      sprintf(p3,"%d", y2);
+      snprintf(p3, sizeof(p2) - 4,"%d", y2);
       while(*p3 != 0)
       {
          *p3 = *p3 ^ 0x18;

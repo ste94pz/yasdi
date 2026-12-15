@@ -89,7 +89,11 @@ struct TProtocol * TSunnyNet_Constructor( void )
 		priv->dWritePos = 0;
 	}
 	else
-		newprot = NULL;
+   {
+      os_free(newprot);
+      os_free(priv);
+      newprot = NULL;
+   }
 
 	return newprot;
 }

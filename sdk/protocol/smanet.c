@@ -107,7 +107,11 @@ struct TProtocol * TSMANet_constructor( void )
 
    }
    else
+   {
+      os_free(newprot);
+      os_free(priv);
       newprot = NULL;
+   }
 
    return newprot;   
 }

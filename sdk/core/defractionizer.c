@@ -100,6 +100,8 @@
 *************************************************************************/
 #include "os.h"
 
+static void TDeFrag_OnTimer_callback(void *context);
+
 #include "device.h"
 #include "debug.h"
 #include "packet.h" //smadata packet?
@@ -232,7 +234,7 @@ struct TNetPacket * TDeFrag_Defrag(struct TSMADataHead * smadata,
 
 
       /* Timer fuer Folgepakete initialisieren (spaeter starten) */
-      TMinTimer_SetAlarmFunc( &FoundQueue->Timer, (VoidFunc)TDeFrag_OnTimer, FoundQueue);
+      TMinTimer_SetAlarmFunc( &FoundQueue->Timer, TDeFrag_OnTimer_callback, FoundQueue);
       TMinTimer_SetTime(      &FoundQueue->Timer, TIME_FOR_FOLLOW_PKT);    /* x Sekunden auf Antwort warten */
 
    }
@@ -373,6 +375,11 @@ TFragQueue * TDeFrag_FindFragQueue( struct TSMADataHead * smadata )
 * THROWS : ---
 *
 **************************************************************************/
+static void TDeFrag_OnTimer_callback(void *context)
+{
+   TDeFrag_OnTimer((TFragQueue *)context);
+}
+
 void TDeFrag_OnTimer( TFragQueue * queue )
 {
    YASDI_DEBUG( (VERBOSE_SMADATALIB,"TDeFrag_OnTimer()...\n" ) );

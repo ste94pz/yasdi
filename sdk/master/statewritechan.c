@@ -110,7 +110,7 @@ void TStateChanWriter_OnEnter   (TMasterCmdReq * mc)
                               StatTextBuffer, sizeof(StatTextBuffer)-1 ) == 0)
    {
       //Nur den numerischen Wert nehmen...
-      sprintf(StatTextBuffer,"%2.2f", dChannelValue);
+      snprintf(StatTextBuffer, sizeof(StatTextBuffer),"%2.2f", dChannelValue);
    }
    
    

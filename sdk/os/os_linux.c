@@ -32,6 +32,9 @@
 #include <time.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include "smadef.h"
 #include "debug.h"
@@ -42,7 +45,7 @@
 *************************************************************************/
 
 #ifdef DEBUG
-static DWORD CurUsedMem = 0; //abolute allocated memory by YASDI in bytes
+static _Atomic DWORD CurUsedMem = 0; //abolute allocated memory by YASDI in bytes
 #endif
 
 static FILE * DebugOutputHandle = NULL; //Debug output file handle
@@ -56,18 +59,25 @@ static FILE * DebugOutputHandle = NULL; //Debug output file handle
                    ********************************************************
                    PRUESSING, 07.05.2001, 1.0, Created
 **************************************************************************/
-THREAD_HANDLE os_thread_create( THREADSTARTFUNC StartFunc, XPOINT userdata )
+struct thread_start_context { THREADSTARTFUNC fn; DWORD arg; };
+static void *thread_start(void *data)
+{
+   struct thread_start_context ctx = *(struct thread_start_context *)data;
+   free(data);
+   ctx.fn(ctx.arg);
+   return NULL;
+}
+
+THREAD_HANDLE os_thread_create(THREADSTARTFUNC StartFunc, XPOINT userdata)
 {
    pthread_t thread;
-   
-   typedef void* (*PTHREAD_START_FUNC)(void*);
-   
-   if (pthread_create(&thread, NULL, (PTHREAD_START_FUNC)StartFunc, (void*)userdata) == 0)
-   {
-      return thread;
-   }
-   else
-      return 0;
+   struct thread_start_context *ctx = malloc(sizeof(*ctx));
+   if (!ctx) return 0;
+   ctx->fn = StartFunc;
+   ctx->arg = (DWORD)(uintptr_t)userdata;
+   if (pthread_create(&thread, NULL, thread_start, ctx) == 0) return thread;
+   free(ctx);
+   return 0;
 }
 
 void os_thread_sleep(int iMillisec)
@@ -125,27 +135,22 @@ void os_thread_MutexDestroy( T_MUTEX * mutex )
 * THROWS : ---
 *
 **************************************************************************/
-void * os_malloc(DWORD size)
+#if DEBUG
+/* A header with malloc-compatible alignment, not a four-byte offset. */
+typedef union { max_align_t alignment; DWORD size; } AllocationHeader;
+#endif
+void *os_malloc(DWORD size)
 {
-   #if (0 == DEBUG)
-   void * res = malloc(size);
-   #else
-	void * res = malloc(size + sizeof(DWORD)); /* add mem for memory size (debugging)*/
-   if (size>0x0fff)
-      YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Alloc big block of %ld\n", size ));
-   assert(size <= 0xffff);
-
+#if DEBUG
+   if ((size_t)size > SIZE_MAX - sizeof(AllocationHeader)) return NULL;
+   AllocationHeader *header = calloc(1, sizeof(*header) + (size_t)size);
+   if (!header) return NULL;
+   header->size = size;
    CurUsedMem += size;
-   *((DWORD*)res) = size;
-   res = ((BYTE*)res + sizeof(DWORD));
-   YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Alloc %ld Bytes, Used Mem = %ld\n",
-                size, CurUsedMem ));
-   #endif
-
-	/* always set memory to zero */
-	memset(res, 0, size);
-
-	return res ;
+   return header + 1;
+#else
+   return calloc(1, size ? size : 1);
+#endif
 }
 
 
@@ -167,20 +172,16 @@ void * os_malloc(DWORD size)
 * THROWS : ---
 *
 **************************************************************************/
-void os_free(void * ptr)
+void os_free(void *ptr)
 {
-   #if (0 == DEBUG)
-   free( ptr );
-   #else
-   BYTE * RealPtr;
-   assert(ptr);
-   RealPtr = ((BYTE*)ptr - sizeof(DWORD));
-   YASDI_DEBUG((VERBOSE_MEMMANAGEMENT,"###Free %d Bytes, Used Mem = %ld\n",
-               *(DWORD*)RealPtr,CurUsedMem ));
-
-   CurUsedMem -= *(DWORD*)RealPtr;
-	free( RealPtr );
-   #endif
+   if (!ptr) return;
+#if DEBUG
+   AllocationHeader *header = (AllocationHeader *)ptr - 1;
+   CurUsedMem -= header->size;
+   free(header);
+#else
+   free(ptr);
+#endif
 }
 
 
@@ -227,7 +228,8 @@ struct tm* os_GetSystemTimeTm(DWORD * milliseconds)
 {
    os_GetSystemTime(milliseconds);
    time_t t = time(NULL);
-   return localtime(&t);
+   static _Thread_local struct tm result;
+   return localtime_r(&t, &result);
 }
 
 
@@ -408,9 +410,10 @@ const char * SHARED_FUNCTION os_GetOSIdentifier( void )
 int SHARED_FUNCTION os_GetUserHomeDir(char * destbuffer, int maxlen)
 {
    char * buffer = getenv("HOME");
+   if (maxlen <= 0) return 0;
    destbuffer[0]=0;
-   if (buffer)
-      strncpy( destbuffer, buffer , maxlen);
+   if (buffer && strlen(buffer) < (size_t)maxlen)
+      memcpy(destbuffer, buffer, strlen(buffer)+1);
    return strlen(destbuffer);
 }
 
@@ -475,7 +478,7 @@ SHARED_FUNCTION void os_cleanup( void )
    {
       //first mark it as invalid and then close the handle
       DebugOutputHandle = NULL;
-      fclose(f);
+      if (f != stdout && f != stderr) fclose(f);
    }
 }
 

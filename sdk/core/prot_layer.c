@@ -110,6 +110,7 @@ typedef struct
 
    //the protocol object assign to that bus device
    struct TProtocol * protocol;
+   void (*destroy)(struct TProtocol *);
 
 } TProtocolMapEntry; //En entry of that list...
 
@@ -139,7 +140,7 @@ void TProtLayer_CreateProtocol(TDevice * device)
 {
    int i;
    char cProtName[30];
-   char ConfigPath[50];
+   char ConfigPath[64];
    struct TProtocol * prot = NULL;
    TProtocolMapEntry * newentry;
 
@@ -151,7 +152,7 @@ void TProtLayer_CreateProtocol(TDevice * device)
    /*
    ** get the right protocol name from config file
    */
-   sprintf(ConfigPath,"%s.Protocol",device->cName);
+   snprintf(ConfigPath,sizeof(ConfigPath),"%s.Protocol",device->cName);
    TRepository_GetElementStr(ConfigPath, "SMANet", cProtName, sizeof(cProtName));
 
    /* Rufe den richtigen Konstruktor zum Erzeugen des Protokolls auf...*/
@@ -161,11 +162,13 @@ void TProtLayer_CreateProtocol(TDevice * device)
       {
          assert(ProtocolTable[i].Constructor);
          prot = (ProtocolTable[i].Constructor)();
+         if (!prot) continue;
          YASDI_DEBUG((VERBOSE_MESSAGE,"Configured protocol for device '%5s' is: '%s'...\n", device->cName, ProtocolTable[i].ProtName  ));
 
          //Eintragen...
          newentry = os_malloc(sizeof(TProtocolMapEntry));
-         assert(newentry);
+         if (!newentry) { ProtocolTable[i].Destructor(prot); continue; }
+         newentry->destroy = ProtocolTable[i].Destructor;
          newentry->device   = device;
          newentry->protocol = prot;
          ADDHEAD( &ProtocolMap, &newentry->node );
@@ -213,6 +216,7 @@ void TProtLayer_Destructor()
    foreach_f(&ProtocolMap, entry)
    {
       REMOVE( &entry->node );
+      entry->destroy(entry->protocol);
       os_free( entry );
       goto restart;      
    }

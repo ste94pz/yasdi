@@ -34,7 +34,7 @@ SHARED_FUNCTION void  hostToLe16 ( WORD   val, BYTE * dst);
 SHARED_FUNCTION void  hostToLe32 ( DWORD  val, BYTE * dst);
 SHARED_FUNCTION void  hostToLe32f( float fVal, BYTE * dst);
 SHARED_FUNCTION void  hostToBe16 ( WORD   val, BYTE * dst);
-SHARED_FUNCTION void  hostToBe32 ( WORD   val, BYTE * dst);
+SHARED_FUNCTION void  hostToBe32 ( DWORD   val, BYTE * dst);
 
 SHARED_FUNCTION WORD  be16ToHost ( BYTE * src );
 SHARED_FUNCTION DWORD be32ToHost ( BYTE * src );

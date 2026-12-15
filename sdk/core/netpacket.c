@@ -750,7 +750,6 @@ SHARED_FUNCTION void TNetPacket_PrintCountedCB(TDBGCBParseBuffer out,
 {
    TNetPacketFrag * FrameFrag;
 
-   BYTE bLineByte[16]={0}; //one row...
    int iLineByteCntr = 0;
    int line = 0;
    char tBufferLine[400]={0};
@@ -771,12 +770,12 @@ SHARED_FUNCTION void TNetPacket_PrintCountedCB(TDBGCBParseBuffer out,
          if (!iLineByteCntr)
          {
             tBufferLine[0] = 0;
-            sprintf(tBufferLine,"%04x:  ", line*16);
+            snprintf(tBufferLine, sizeof(tBufferLine),"%04x:  ", line*16);
          }
          
          b = TNetPacketFrag_GetDataPtr(FrameFrag)[i];
          iLineByteCntr++;
-         sprintf(t,"[%02x] ", b);
+         snprintf(t, sizeof(t),"[%02x] ", b);
          strcat(tBufferLine,t);
          ByteCounter++;
          
@@ -788,11 +787,11 @@ SHARED_FUNCTION void TNetPacket_PrintCountedCB(TDBGCBParseBuffer out,
             strcat(tBufferLine,"\n");
             out( tBufferLine) ;
             line++;
-            bLineByte[0] = 0;
             iLineByteCntr = 0;
          }
       } 
-      strcat(tBufferLine, "*"); //to mark end of current fragment...
+      if (strlen(tBufferLine) + 2 < sizeof(tBufferLine) - 16 * 5)
+         strcat(tBufferLine, "*"); // mark end of current fragment
    }
    if (iLineByteCntr)
    {
@@ -813,8 +812,8 @@ static void printdbgdefault(char * format, ...)
    va_list args;
    char buffer[255];
    va_start(args,format);
-   vsprintf(buffer,format,args);
-   YASDI_DEBUG((dbglev, buffer ));
+   vsnprintf(buffer,sizeof(buffer),format,args);
+   YASDI_DEBUG((dbglev, "%s", buffer ));
    va_end( args );
 }
 

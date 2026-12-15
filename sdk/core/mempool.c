@@ -20,6 +20,7 @@
  */
 
 #include "os.h"
+#include <stddef.h>
 #include "lists.h"
 #include "mempool.h"
 
@@ -44,13 +45,11 @@ void TMemPool_Init(TMemPool * me,
 {
    int i;
    
-   //all elements must be aligned to 4 bytes boundary to be save...
-   //the smalest size is now 4 bytes...
-   if ((elementsize & 0x3))
-   {
-      elementsize = (elementsize & 0x03)+4;
-   }
-   
+   /* Intrusive list nodes and payloads must remain aligned on LP64. */
+   const size_t alignment = _Alignof(max_align_t);
+   if (elementsize < (int)sizeof(TMinNode)) elementsize = sizeof(TMinNode);
+   elementsize = ((size_t)elementsize + alignment - 1) / alignment * alignment;
+
    me->mincount = mincount;    
    me->maxcount = maxcount;
    me->elementsize = elementsize;
@@ -64,7 +63,7 @@ void TMemPool_Init(TMemPool * me,
    if (mincount)
    {
       me->preAllocElems = os_malloc(mincount * elementsize);
-      assert(me->preAllocElems);
+      if (!me->preAllocElems) { me->mincount = 0; return; }
    
       //add it as some small pieces to the list of unused elements...
       for(i=0;i < mincount; i++)
@@ -80,7 +79,7 @@ void TMemPool_Free(TMemPool * me)
    //used to find out if element is one of the pre allocated elements
    //which are not freed at once...
    size_t lowptr  = (size_t)me->preAllocElems;
-   size_t highptr = (size_t)(me->preAllocElems + (me->mincount * me->elementsize));
+   size_t highptr = lowptr + (size_t)me->mincount * me->elementsize;
    
    
    //Free all memory from list of unsed elements...
@@ -116,9 +115,12 @@ void TMemPool_Destructor(TMemPool * me)
 void * TMemPool_AllocElem( TMemPool * me, BYTE flags )
 {
    void * e;
+   if (me->threading) os_thread_MutexLock(&me->poolList.Mutex);
    //too much elements in use?
-   if (me->currcount >= me->maxcount)
+   if (me->currcount >= me->maxcount) {
+      if (me->threading) os_thread_MutexUnlock(&me->poolList.Mutex);
       return NULL;
+   }
    me->currcount++;
 
    //something in unsed elements list?
@@ -128,21 +130,24 @@ void * TMemPool_AllocElem( TMemPool * me, BYTE flags )
       REMOVE((TMinNode*)e);
       
       if (flags == MP_CLEAR)
-         memset(e, me->elementsize, 0);
+         memset(e, 0, me->elementsize);
    }
    else
    {
       //alloc an new element...
       e = os_malloc(me->elementsize);
-      assert(e);
+      if (!e) me->currcount--;
    }
+   if (me->threading) os_thread_MutexUnlock(&me->poolList.Mutex);
    return e;
 }
 
 void TMemPool_FreeElem(TMemPool * me, void * elem )
 {
+   if (me->threading) os_thread_MutexLock(&me->poolList.Mutex);
    //lay it back to list...
    ADDHEAD(&me->poolList, ((TMinNode*)elem));
    me->currcount--;
+   if (me->threading) os_thread_MutexUnlock(&me->poolList.Mutex);
 }
 

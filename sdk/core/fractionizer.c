@@ -37,6 +37,8 @@
 **************************************************************************/
 #include "os.h"
 
+static void TFrag_OnTimer_callback(void *context);
+
 #include "smadef.h"
 #include "device.h"
 #include "debug.h"
@@ -174,7 +176,7 @@ void TFrag_SendPacketFractionized(WORD Dest,
 
       //Timer initialisieren....
       TMinTimer_SetAlarmFunc( &Entry->Timer,
-                           (VoidFunc)TFrag_OnTimer, Entry );
+                           TFrag_OnTimer_callback, Entry );
       TMinTimer_SetTime( &Entry->Timer, 10 ); //10 Sekunden
 
 
@@ -368,6 +370,11 @@ BOOL TFrag_MustBeFractionized(WORD DestAddr, DWORD PacketSize)
                    ********************************************************
                    PRUESSING, 30.01.2002, 1.0, Created
 **************************************************************************/
+static void TFrag_OnTimer_callback(void *context)
+{
+   TFrag_OnTimer((TFracPktEntry *)context);
+}
+
 void TFrag_OnTimer( TFracPktEntry * Entry )
 {
 	YASDI_DEBUG((VERBOSE_FRACIONIZER,
