@@ -109,7 +109,7 @@ signed short GetChar(void)
                        Pittelkow, 01.12.97, Erstellung
  *************************************************************************/
 {
-   return (signed short)((uBP <= uFSize) ? (signed short)pcFBuffer[uBP++] : EOF);
+   return (signed short)((uBP < uFSize) ? (unsigned char)pcFBuffer[uBP++] : EOF);
 }
 
 char * GetLine ( char * cRet, int Len, FILE * stream )
@@ -158,7 +158,9 @@ char Read2Buffer ( char * cFileName )
    if ( iHandle == NULL ) return ( 0 );
 
    /* Dateigroesse ermitteln */
-   uFSize = FileSize( iHandle );
+   { int length = FileSize(iHandle);
+     if (length < 0) { fclose(iHandle); return 0; }
+     uFSize = (unsigned)length; }
 
    /* Speicher anfordern */
    pcFBuffer = malloc( uFSize+100 );
@@ -171,7 +173,7 @@ char Read2Buffer ( char * cFileName )
    }
 
    /* Datei in Buffer lesen */
-   if ( fread(pcFBuffer, 1, uFSize, iHandle ) == 0)
+   if ( fread(pcFBuffer, 1, uFSize, iHandle ) != uFSize)
    {
       fclose ( iHandle );
       free ( pcFBuffer );
@@ -238,11 +240,12 @@ int GetValPos
    while
       (
     lpszReturnBuffer[0] != '['
+    || (size_t)iSectionLen + 1 >= strlen(lpszReturnBuffer)
     || strnicmp ( lpszSection, &lpszReturnBuffer[1], iSectionLen )
     || lpszReturnBuffer [ 1 + iSectionLen ] != ']'
       );
 
-   uOldBP = uBP - strlen ( cpHelp );
+   if (cRfB == BUF) uOldBP = uBP - strlen(cpHelp);
 
    /*
    Suchen nach dem Eintrag ; return 0 bei Misserfolg
@@ -268,7 +271,8 @@ int GetValPos
    }
    while
       (
-    strnicmp ( lpszEntry, lpszReturnBuffer, iEntryLen )
+    (size_t)iEntryLen >= strlen(lpszReturnBuffer)
+    || strnicmp ( lpszEntry, lpszReturnBuffer, iEntryLen )
     || lpszReturnBuffer [ iEntryLen ] != cTZ
       );
 
@@ -290,8 +294,8 @@ unsigned int GetPrivateProfileCheck
    )
 {
    unsigned int iRet;
-   char  cHelpStr[128];
-   FILE * pIniFile;
+   char  cHelpStr[8192];
+   FILE * pIniFile = NULL;
 
    /*
    INI-Datei ffnen
@@ -308,7 +312,7 @@ unsigned int GetPrivateProfileCheck
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
@@ -317,7 +321,7 @@ unsigned int GetPrivateProfileCheck
    Misserfolg : return mit Default
    */
 
-   if (GetValPos (lpszSection,lpszEntry,cHelpStr,127,pIniFile) == 0)
+   if (GetValPos (lpszSection,lpszEntry,cHelpStr,sizeof(cHelpStr),pIniFile) == 0)
       iRet = 0;
    else
       iRet = 1;
@@ -351,7 +355,7 @@ void GetPrivateProfileString_
  * nicht gefunden, so enthaelt er den DefaultString lpszDefaulting.
  **************************************************************************/
 {
-   char  cHelpStr[128];
+   char  cHelpStr[8192];
    int    iHelp;
    int   iLen;
    int   i;                   /* Zaehler  */
@@ -360,7 +364,7 @@ void GetPrivateProfileString_
    char  * pP;
    char  * cpHelp;
    unsigned uCharCnt = 0;
-   FILE * pIniFile;
+   FILE * pIniFile = NULL;
 
    assert(cbReturnBuffer>0); /* Größe des Returnbuffers muss größer 0 sein */
    assert(lpszReturnBuffer); /* Der Returnbuffer muss existieren...        */  
@@ -387,7 +391,7 @@ void GetPrivateProfileString_
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
@@ -395,7 +399,7 @@ void GetPrivateProfileString_
    Abschnitt und Eintrag suchen
    Misserfolg : return mit Default
    */
-   iHelp = GetValPos (lpszSection,lpszEntry,cHelpStr,127,pIniFile);
+   iHelp = GetValPos (lpszSection,lpszEntry,cHelpStr,sizeof(cHelpStr),pIniFile);
 
    if ( !iHelp )
    {
@@ -422,8 +426,8 @@ void GetPrivateProfileString_
 
       iLen = strlen ( cHelpStr );
 
-      for ( i = iLen-1; i > 0; i-- )
-         if ( isspace ( cHelpStr[i] ) ) cHelpStr[i] = '\0';
+      for ( i = iLen-1; i >= 0; i-- )
+         if ( isspace ((unsigned char)cHelpStr[i]) ) cHelpStr[i] = '\0';
          else break;
 
       /*
@@ -433,7 +437,7 @@ void GetPrivateProfileString_
 
       if ( iIsNewLine == 1 )
       {
-         strncat ( lpszReturnBuffer, cHelpStr, cbReturnBuffer - uCharCnt );
+         strncat ( lpszReturnBuffer, cHelpStr, cbReturnBuffer - uCharCnt - 1 );
       }
       else
       {
@@ -448,7 +452,7 @@ void GetPrivateProfileString_
       Wenn nein : while-Schleife beenden
       */
 
-      if (0 == strcmp(&lpszReturnBuffer[strlen(lpszReturnBuffer)-2]," \\" ))
+      if (uCharCnt >= 2 && 0 == strcmp(&lpszReturnBuffer[uCharCnt-2]," \\" ))
       {
       /*  ' \' abschneiden */
 
@@ -458,7 +462,7 @@ void GetPrivateProfileString_
 
     /* naechste Zeile lesen */
 
-    cpHelp = GetLine ( cHelpStr, 127, pIniFile );
+    cpHelp = GetLine ( cHelpStr, sizeof(cHelpStr), pIniFile );
 
     /* Wenn Fehler beim Lesen oder EOF : fertig */
 
@@ -504,7 +508,7 @@ unsigned int GetPrivateProfileInt_
    char cHelpStr[255];
    int  iHelp;
    unsigned int  iIntVal;
-   FILE * pIniFile;
+   FILE * pIniFile = NULL;
 
 
    if ( cRfB == NOBUF )
@@ -518,7 +522,7 @@ unsigned int GetPrivateProfileInt_
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
@@ -559,7 +563,7 @@ unsigned int GetPrivateProfileHex
    char cHelpStr[255];
    int  iHelp;
    unsigned int iHexVal;
-   FILE * pIniFile;
+   FILE * pIniFile = NULL;
 
    if ( cRfB == NOBUF )
    {
@@ -572,7 +576,7 @@ unsigned int GetPrivateProfileHex
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
@@ -614,7 +618,7 @@ long GetPrivateProfileLong
    char cHelpStr[127];
    int  iHelp;
    long lLongVal;
-   FILE * pIniFile;
+   FILE * pIniFile = NULL;
 
    if ( cRfB == NOBUF )
    {
@@ -627,13 +631,13 @@ long GetPrivateProfileLong
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
 
 
-   iHelp = GetValPos ( lpszSection, lpszEntry, cHelpStr, 127, pIniFile );
+   iHelp = GetValPos ( lpszSection, lpszEntry, cHelpStr, sizeof(cHelpStr), pIniFile );
 
    if ( !iHelp )
    {
@@ -667,7 +671,7 @@ long GetPrivateProfileLongHex
    char cHelpStr[127];
    int  iHelp;
    long lLongVal;
-   FILE * pIniFile;
+   FILE * pIniFile = NULL;
 
    if ( cRfB == NOBUF )
    {
@@ -680,12 +684,12 @@ long GetPrivateProfileLongHex
       if ( strcmp(lpszSection, cOldSec)==0) uBP = uOldBP;
       else
       {
-         strcpy(cOldSec, lpszSection);
+         snprintf(cOldSec, sizeof(cOldSec), "%s", lpszSection);
          uBP = 0;
       }
    }
 
-   iHelp = GetValPos ( lpszSection, lpszEntry, cHelpStr, 127, pIniFile );
+   iHelp = GetValPos ( lpszSection, lpszEntry, cHelpStr, sizeof(cHelpStr), pIniFile );
 
    if ( !iHelp )
    {
@@ -981,9 +985,9 @@ unsigned char WritePrivateProfileInt
  * gefunden, wird sie angelegt; das gleich gilt fr den Eintrag lpszEntry
  **************************************************************************/
 {
-   char cIntVal[10];
+   char cIntVal[32];
 
-   sprintf ( cIntVal, "%d", iValue );
+   snprintf ( cIntVal, sizeof(cIntVal), "%d", iValue );
 
    return (
    WritePrivateProfileString_(lpszSection,lpszEntry,cIntVal,lpszFilename) );
@@ -1004,9 +1008,9 @@ unsigned char WritePrivateProfileHex
  * gefunden, wird sie angelegt; das gleich gilt fr den Eintrag lpszEntry
  **************************************************************************/
 {
-   char cIntVal[10];
+   char cIntVal[32];
 
-   sprintf ( cIntVal, "%x", iValue );
+   snprintf ( cIntVal, sizeof(cIntVal), "%x", iValue );
 
    return(
    WritePrivateProfileString_(lpszSection,lpszEntry,cIntVal,lpszFilename) );
@@ -1027,9 +1031,9 @@ unsigned char WritePrivateProfileLong
  * gefunden, wird sie angelegt; das gleich gilt fr den Eintrag lpszEntry
  **************************************************************************/
 {
-   char cIntVal[20];
+   char cIntVal[32];
 
-   sprintf ( cIntVal, "%ld", iValue );
+   snprintf ( cIntVal, sizeof(cIntVal), "%ld", iValue );
 
    return(
    WritePrivateProfileString_(lpszSection,lpszEntry,cIntVal,lpszFilename) );
@@ -1049,9 +1053,9 @@ unsigned char WritePrivateProfileLongHex
  * gefunden, wird sie angelegt; das gleich gilt fr den Eintrag lpszEntry
  **************************************************************************/
 {
-   char cIntVal[20];
+   char cIntVal[32];
 
-   sprintf ( cIntVal, "%lx", iValue );
+   snprintf ( cIntVal, sizeof(cIntVal), "%lx", iValue );
 
    return(
    WritePrivateProfileString_(lpszSection,lpszEntry,cIntVal,lpszFilename) );

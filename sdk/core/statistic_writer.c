@@ -142,15 +142,15 @@ void TStatisticWriter_WriteStatisticValue(FILE * out, char * statistic,
 
 void TStatisticWriter_WriteAllStatistics(FILE * out)
 {
-   char buffer[10];
+   char buffer[32];
    
-   sprintf(buffer,"%lu", (unsigned long)dwPacketWrite);
+   snprintf(buffer,sizeof(buffer),"%lu", (unsigned long)dwPacketWrite);
    TStatisticWriter_WriteStatisticValue(out, "PacketsWrite",buffer,"Packets");
 
-   sprintf(buffer,"%lu", (unsigned long)dwPacketRead);
+   snprintf(buffer,sizeof(buffer),"%lu", (unsigned long)dwPacketRead);
    TStatisticWriter_WriteStatisticValue(out, "PacketsRead",buffer,"Packets");
    #ifdef DEBUG
-   sprintf(buffer,"%u", TNetPacket_iAllocBufferCntr);
+   snprintf(buffer,sizeof(buffer),"%u", TNetPacket_iAllocBufferCntr);
    TStatisticWriter_WriteStatisticValue(out, "UsedPacketBuffers",buffer,"Buffers");
    #endif
 
@@ -162,7 +162,7 @@ void TStatisticWriter_WriteAllStatistics(FILE * out)
          int val;
          assert(e->getValFunc);
          val = e->getValFunc();
-         sprintf(buffer,"%d", val);
+         snprintf(buffer,sizeof(buffer),"%d", val);
          TStatisticWriter_WriteStatisticValue(out, e->name, buffer, e->unit);
       }
    }

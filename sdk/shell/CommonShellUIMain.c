@@ -125,6 +125,38 @@ extern "C" {
 *   G L O B A L
 **************************************************************************/
 
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+
+static BOOL read_line(char *buf, size_t capacity)
+{
+   size_t n;
+   int ch;
+   if (!fgets(buf, capacity, stdin)) return FALSE;
+   n = strlen(buf);
+   if (n && buf[n-1] == '\n') { buf[n-1] = 0; return TRUE; }
+   if (feof(stdin)) return TRUE;
+   ch = getchar();
+   if (ch == '\n' || ch == EOF) return TRUE;
+   while ((ch = getchar()) != '\n' && ch != EOF) {}
+   fprintf(stderr, "Input too long\n");
+   return FALSE;
+}
+static BOOL read_int(int *value)
+{
+   char line[64], *end;
+   long n;
+   if (!read_line(line, sizeof(line))) return FALSE;
+   errno = 0;
+   n = strtol(line, &end, 10);
+   if (end == line || errno || n < 0 || n > INT_MAX) return FALSE;
+   while (*end == ' ' || *end == '\t') end++;
+   if (*end) return FALSE;
+   *value = (int)n;
+   return TRUE;
+}
+
 #define DEVMAX 30       //For simplicity we use here maximal 30 devices ...
 #define MAXDRIVERS 10   //... and 10 YASDI Bus drivers
 #define EXPECT_CHAN_CNT 300  //lets say that we expect 300 channels in max
@@ -219,10 +251,15 @@ void PrintChannelValues(TChanType chanType)
    DWORD MaxValueAge = 5; /* maximum age of the channel value in seconds...*/
 
    printf("Device handle: ");
-   scanf("%d",&DevHandle);
+   if (!read_int(&DevHandle)) return;
 
    ChanCount = GetChannelHandlesEx((DWORD)DevHandle, ChanHandle, EXPECT_CHAN_CNT, chanType);
-   GetDeviceName(DevHandle, DevName, sizeof(DevName)-1);
+   if (ChanCount < 0 || ChanCount > EXPECT_CHAN_CNT ||
+       GetDeviceName(DevHandle, DevName, sizeof(DevName)-1) != 0)
+   {
+      fprintf(stderr, "Invalid device handle or channel count\n");
+      return;
+   }
    printf( "Device '%s' has %d %s%s channels:\n",
            DevName,
            ChanCount,
@@ -250,7 +287,7 @@ void PrintChannelValues(TChanType chanType)
       {
          /* Status texts?*/
          if (strlen( TextValue )==0)
-            sprintf( TextValue,"%.3f", Value);
+            snprintf(TextValue, sizeof(TextValue), "%.3f", Value);
       }
       else
       {
@@ -305,21 +342,25 @@ void printStatTexts(DWORD ChanHandle)
 **************************************************************************/
 void SetParamValue( void )
 {
-   char value[50]={0};
+   char value[256]={0};
+   char *end;
    int ChanHandle,DevHandle;
    double ChanValue;
    int iResult;
 
    printf("Writing Parameter:\n\n");
-   printf("Device  handle: ");   scanf("%d", &DevHandle);
-   printf("Channel handle: ");   scanf("%d", &ChanHandle);
+   printf("Device  handle: ");   if (!read_int(&DevHandle)) return;
+   printf("Channel handle: ");   if (!read_int(&ChanHandle)) return;
    printStatTexts(ChanHandle);
 
-   printf("New channel value: "); scanf("%s", value);
-   sscanf(value,"%lf", &ChanValue);
+   printf("New channel value: "); if (!read_line(value, sizeof(value))) return;
+   errno = 0;
+   ChanValue = strtod(value, &end);
+   if (end != value && (errno || !isfinite(ChanValue))) return;
+   if (end != value) while (*end == ' ' || *end == '\t') end++;
 
    /*Did the used insert a text or a numeric value? */
-   if (value[0]> '9' || value[0]< '0')
+   if (end == value || *end)
    {
       //inserting text, find the status text index of that value
       int TxtCnt = GetChannelStatTextCnt( ChanHandle );
@@ -372,7 +413,7 @@ void DoRemoveDevice( void )
    int DevHandle;
    
    printf("DoRemoveDevice:\n\n");
-   printf("Device handle: ");   scanf("%d", &DevHandle);
+   printf("Device handle: ");   if (!read_int(&DevHandle)) return;
 
    //call Yasdi-Master-API...
    RemoveDevice( (DWORD)DevHandle );
@@ -394,7 +435,7 @@ void DoStartDetectionAsync( int DevCnt )
    int iErrorCode;
    
    printf("Starting device detection (async).\n");
-   printf("How many devices should be searched? "); scanf("%d", &DevCnt);
+   printf("How many devices should be searched? "); if (!read_int(&DevCnt)) return;
    
    /* Do start searching devices... */
    iErrorCode = DoStartDeviceDetection( DevCnt, FALSE /*do not block*/ );
@@ -427,7 +468,7 @@ void DoStartDetection( int DevCnt )
    
    if (DevCnt==0)
    {
-	   printf("How many devices should be searched? "); scanf("%d", &DevCnt);
+	   printf("How many devices should be searched? "); if (!read_int(&DevCnt)) return;
    }
    
    /* Do start searching devices... */
@@ -477,8 +518,8 @@ void DoChangeAccessLevel( void )
    char username[30] = {0};
    char passwd[11]   = {0};
 
-   printf("Username:"); scanf("%s", username);
-   printf("Password:"); scanf("%s", passwd);
+   printf("Username:"); if (!read_line(username, sizeof(username))) return;
+   printf("Password:"); if (!read_line(passwd, sizeof(passwd))) return;
 
    if (yasdiMasterSetAccessLevel(username, passwd))
       printf("Success! Changed access level to '%s'\n", username );
@@ -504,9 +545,11 @@ void DoCommands( void )
    {
       printf("Command ('?' for help): ");
 
-      start:
-      scanf("%c", &Cmd);
-      if (Cmd=='\n') goto start;
+      { char line[32];
+        if (!read_line(line, sizeof(line))) { if (feof(stdin) || ferror(stdin)) break; continue; }
+        if (!line[0]) continue;
+        Cmd = line[0];
+      }
 
       switch(Cmd)
       {
@@ -514,7 +557,7 @@ void DoCommands( void )
          {
             int iHold = 0;
             printf("freeze (0) or warmup (1) ?");
-            scanf("%d",&iHold);
+            if (!read_int(&iHold)) break;
             DoFreeze(iHold==0);
             break;
          }
@@ -565,7 +608,7 @@ void DoCommands( void )
             break;
 
          case 'x':
-            yasdiMasterShutdown();
+            bEnd = true;
             break;
          
          case 'l':
@@ -655,12 +698,11 @@ int main(int argv, char **argc)
    DWORD Driver[MAXDRIVERS]; 
    char DriverName[30];
    BOOL bOnDriverOnline = FALSE; //Is at least one driver online?
-   char IniFile[]="yasdi.ini";
+   char defaultIniFile[] = "yasdi.ini";
+   char *IniFile = (argv >= 2) ? argc[1] : defaultIniFile;
 
-   if (argv>=2)
-   {
-      strcpy(IniFile,argc[1]);
-   }
+   /* Keep prompts and asynchronous output visible even when piped to tee. */
+   setvbuf(stdout, NULL, _IONBF, 0);
 
    printf("************************************************************\n");
    printf("\n");
@@ -672,7 +714,11 @@ int main(int argv, char **argc)
 
    /* init Yasdi- and Yasdi-Master-Library */
    if (0 > yasdiMasterInitialize(IniFile, &dDriverNum))
-       printf("ERROR: YASDI ini file was not found or is unreadable!\n");
+   {
+      fprintf(stderr, "ERROR: YASDI initialization failed (check configuration and drivers).\n");
+      yasdiMasterShutdown();
+      return 1;
+   }
 
    /* I want to be informed if new devices are inserted or removed...
    ** Insert callbac function...*/
@@ -702,7 +748,11 @@ int main(int argv, char **argc)
    
    //Check that at least one driver is online...
    if (FALSE == bOnDriverOnline)
-      printf("WARNING: No drivers are online! YASDI can't communicate with devices!\n");
+   {
+      fprintf(stderr, "ERROR: No drivers are online!\n");
+      yasdiMasterShutdown();
+      return 1;
+   }
 
    //Autodetect when started?
    if (argv>=3) 

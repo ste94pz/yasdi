@@ -39,6 +39,7 @@
 #include "lists.h"
 #include "debug.h"
 #include "smadata_layer.h"
+#include "scheduler.h"
 #include "driver_layer.h"
 #include "statistic_writer.h"
 #include "version.h"
@@ -64,7 +65,16 @@ SHARED_FUNCTION int yasdiInitialize(const char * cIniFileName,
 {
    int iRes = 0;
    						   
-   if (cIniFileName) strcpy( ProgPath, cIniFileName );
+   if (cIniFileName)
+   {
+      if (strlen(cIniFileName) >= sizeof(ProgPath)) {
+         if (pDriverCount) *pDriverCount = 0;
+         /* Reject before initializing the library. */
+         ProgPath[0] = 0;
+         return -2;
+      }
+      memcpy(ProgPath, cIniFileName, strlen(cIniFileName)+1);
+   }
    else              ProgPath[0] = 0;
    
    //Construct first the repository (to get configs)
@@ -76,7 +86,7 @@ SHARED_FUNCTION int yasdiInitialize(const char * cIniFileName,
     */
    {
       FILE * fd = NULL;
-      char DebugFile[100]={0};
+      char DebugFile[YASDI_PROGRAM_PATH]={0};
       TRepository_GetElementStr( "Misc.DebugOutput","", 
                                  DebugFile, sizeof(DebugFile)-1 );
       if (strlen(DebugFile)>0)
@@ -92,10 +102,11 @@ SHARED_FUNCTION int yasdiInitialize(const char * cIniFileName,
             if(Tools_PathIsRelativ(DebugFile))
             {
                //Pfad relativ zum Konfiguationsfile...
-               char p[200]={0};
-               strcat(p,ProgPath);
-               Tools_PathAdd(p, DebugFile);
-               strcpy(DebugFile,p);
+               char p[YASDI_PROGRAM_PATH]={0};
+               strcpy(p, ProgPath);
+               if (Tools_PathAddSized(p, sizeof(p), DebugFile))
+                  strcpy(DebugFile,p);
+               else DebugFile[0] = 0;
             }
             fd = fopen(DebugFile,"w");
          }
@@ -134,6 +145,7 @@ SHARED_FUNCTION int yasdiInitialize(const char * cIniFileName,
 
    /*Using Statistic Writer?*/
    TStatisticWriter_Constructor();
+   TSchedule_DoScheduling();
    
    return iRes;
 }
@@ -153,6 +165,7 @@ SHARED_FUNCTION void yasdiShutdown(void)
                  "YASDI calling yasdiShutdown...\n" ));
                  
    /*Using Statistic Writer?*/
+   TSchedule_StopScheduling();
    TStatisticWriter_Destructor();
 
    //TSMAData-Destructor...

@@ -65,7 +65,7 @@ SHARED_FUNCTION void TDriverLayer_ReceiverThreadExecute( void * ignore );
 ***** LOCAL - Prototyps ***************************************************
 **************************************************************************/
 
-SHARED_FUNCTION void (*FktInitYasdiModule)( void * RegistFuncPtr,
+SHARED_FUNCTION int (*FktInitYasdiModule)( void * RegistFuncPtr,
                                             TOnDriverEvent eventcallback);
 
 SHARED_FUNCTION void (*_CleanupYasdiModule)( void );
@@ -137,7 +137,7 @@ void TDriverLayer_Constructor( void )
    //load all drivers (until "DriverModules.DriverX" is not found anymore)... 
    for(i=0;true;i++)
    {
-      sprintf(ConfigPath, "DriverModules.Driver%d",i );
+      snprintf(ConfigPath, sizeof(ConfigPath), "DriverModules.Driver%d",i );
 
       TRepository_GetElementStr(ConfigPath, "?", DriverPath, sizeof(DriverPath) );
       if (strcmp(DriverPath,"?")==0) break; /* all drivers parsed ? */
@@ -155,6 +155,7 @@ void TDriverLayer_Constructor( void )
       * So, we do not need to change something here to use static libs...
       */
       NewModule = os_malloc( sizeof(TSharedLibElem) );
+      if (!NewModule) break;
       NewModule->Handle = os_LoadLibrary( DriverPath );
       if (NewModule->Handle != (DLLHANDLE)NULL)
       {
@@ -186,6 +187,7 @@ void TDriverLayer_Constructor( void )
                       "TDriverLayer::Constructor(): "
                       "Can't load yasdi module '%s'! File not found?\n",
                       DriverPath));
+         os_free(NewModule);
       }
    }
 
@@ -232,7 +234,11 @@ void TDriverLayer_Destructor()
       //unload
       os_UnloadLibrary( CurDLL->Handle );
    }
-   CLEARLIST( &ModulList );
+   while (ISELEMENTVALID(CurDLL = (TSharedLibElem *)GETFIRST(&ModulList)))
+   {
+      REMOVE(&CurDLL->Node);
+      os_free(CurDLL);
+   }
    
    //free Buffer management...
    TNetPacketManagement_Destructor();
@@ -402,8 +408,8 @@ char * TDriverLayer_PrintFrameInfo( struct TNetPacket * Frame )
    if (Frame->RouteInfo.Flags == DSF_BROADCAST_ALLKNOWN) flagptr = _broadcastall;
    if (Frame->RouteInfo.Flags == DSF_MONOCAST)  flagptr = _monocast;
    
-   sprintf(buffer,"BusDriver='%s', frame=%p, "
-                  "DrivDevHandle=0x%x%s, flags=%s, trans.prot=%s)",
+   snprintf(buffer,sizeof(buffer),"BusDriver='%s', frame=%p, "
+                  "DrivDevHandle=0x%zx%s, flags=%s, trans.prot=%s)",
                 TDriverLayer_DriverID2String( Frame->RouteInfo.BusDriverID),
                 Frame, 
                 (size_t)Frame->RouteInfo.BusDriverPeer,

@@ -77,7 +77,7 @@ void TRepository_GetKeyPart(char * key, char * ResBuf, int iKeyPos);
 **************************************************************************/
 SHARED_FUNCTION void TRepository_Init()
 {
-   char INIFile[20]={0};
+   char INIFile[YASDI_PROGRAM_PATH]={0};
    char WorkPath[YASDI_PROGRAM_PATH]={0};
    char HomeDir[YASDI_PROGRAM_PATH]={0};
    char tmpfile[YASDI_PROGRAM_PATH]={0};
@@ -87,7 +87,7 @@ SHARED_FUNCTION void TRepository_Init()
    */
    Tools_PathExtractPath(WorkPath, ProgPath, sizeof(WorkPath)-1 );
    Tools_PathExtractFile(INIFile, ProgPath, sizeof(INIFile)-1 );
-   strncpy(ProgPath,WorkPath,sizeof(ProgPath)-1);
+   memcpy(ProgPath, WorkPath, strlen(WorkPath)+1);
 
 
    //Path to the configuration ini-file...
@@ -100,21 +100,21 @@ SHARED_FUNCTION void TRepository_Init()
       if( os_GetUserHomeDir(HomeDir,sizeof(HomeDir)))
       {
          /* wenn Homeverzeichnis dann: "$HOME/.yasdi/.globalconfig.ini" */
-         Tools_PathAdd(ConfigFilePath, HomeDir );
-         Tools_PathAdd(ConfigFilePath, ".yasdi");
+         if (!Tools_PathAddSized(ConfigFilePath, sizeof(ConfigFilePath), HomeDir)) { ConfigFilePath[0] = 0; return; }
+         if (!Tools_PathAddSized(ConfigFilePath, sizeof(ConfigFilePath), ".yasdi")) { ConfigFilePath[0] = 0; return; }
          strcpy( ProgPath, ConfigFilePath);
-         Tools_PathAdd(ConfigFilePath, ".globalconfig.ini");
+         if (!Tools_PathAddSized(ConfigFilePath, sizeof(ConfigFilePath), ".globalconfig.ini")) { ConfigFilePath[0] = 0; return; }
       }
       else
       {
          //default ini file
-         Tools_PathAdd(ConfigFilePath, "yasdi.ini" );   
+         if (!Tools_PathAddSized(ConfigFilePath, sizeof(ConfigFilePath), "yasdi.ini")) { ConfigFilePath[0] = 0; return; }
       }
    }
    else
    {
       //user had set his config file
-      Tools_PathAdd(ConfigFilePath, INIFile );
+      if (!Tools_PathAddSized(ConfigFilePath, sizeof(ConfigFilePath), INIFile)) { ConfigFilePath[0] = 0; return; }
    }
 
 
@@ -133,7 +133,7 @@ SHARED_FUNCTION void TRepository_Init()
    //set the right path for the channel list directory
    memset(PathDeviceDir,0,sizeof(PathDeviceDir));
    strcpy(tmpfile, ProgPath);
-   Tools_PathAdd(tmpfile, YASDI_DEVICES_SUBDIR); //default is current path + "devices"
+   if (!Tools_PathAddSized(tmpfile, sizeof(tmpfile), YASDI_DEVICES_SUBDIR)) { ConfigFilePath[0] = 0; return; } //default is current path + "devices"
    //the default path can be overridden with config file 
    TRepository_GetElementStr ("Misc.ChannelListDir",
                               tmpfile, //default file 
@@ -142,7 +142,7 @@ SHARED_FUNCTION void TRepository_Init()
 
    //try to replace an possible "$HOME" variable and only this
    {
-      char t[255];
+      char t[YASDI_PROGRAM_PATH];
       if (strncmp(PathDeviceDir,"$HOME",5) == 0)
       {
          if (os_GetUserHomeDir(t, sizeof(t) ))
@@ -254,6 +254,7 @@ void TRepository_GetKeyPart(char * key, char * ResBuf, int iKeyPos)
    {
       /* Trennzeichen ist der "Punkt" */
       while(key[i] != '.' && key[i] != 0) i++;
+      if (!key[i]) { ResBuf[0] = 0; return; }
       i++;
    }
    Start = &key[i];
@@ -263,7 +264,7 @@ void TRepository_GetKeyPart(char * key, char * ResBuf, int iKeyPos)
    while(key[i]!= '.' && key[i]!=0 ) i++;
 
    /* Ergebnis Puffer kopieren */
-   iResSize = &key[i] - Start;
+   iResSize = min(49, &key[i] - Start);
    strncpy( ResBuf, Start, iResSize );
    ResBuf[iResSize] = 0;
 }
@@ -286,12 +287,13 @@ SHARED_FUNCTION int TRepository_StoreChanList(char * DevType,
                                              BYTE * Buffer,
                                              DWORD BufferSize)
 {
-   char filename[255];
+   char filename[YASDI_PROGRAM_PATH];
    BYTE iVersion;
-   FILE * fd;
+   FILE * fd = NULL;
    
    strcpy( filename, PathDeviceDir );
-   Tools_PathAdd(filename, DevType);
+   if (!Tools_PathAddSized(filename, sizeof(filename), DevType) ||
+       strlen(filename) + sizeof(".bin") > sizeof(filename)) return -1;
    strcat(filename,".bin"); /* with extension ".bin" (binary) */
 
    fd = fopen(filename,"wb+");
@@ -308,10 +310,10 @@ SHARED_FUNCTION int TRepository_StoreChanList(char * DevType,
    if (fwrite(&iVersion, 1, 1, fd)<1) goto err;
    if (fwrite(Buffer, 1, BufferSize, fd )<BufferSize) goto err;
    
-   fclose(fd);
-   return 0;
+   return fclose(fd) == 0 ? 0 : -1;
 
    err:
+   if (fd) fclose(fd);
    return -1;
 }
 
@@ -341,13 +343,14 @@ SHARED_FUNCTION int TRepository_LoadChannelList(char * cDevType,
    FILE * fd;
    BYTE * Buffer;
    BYTE iVersion;
-   DWORD iFileSize;
-   char filename[255];
+   int iFileSize;
+   char filename[YASDI_PROGRAM_PATH];
   
 
    /* Den Dateinamen zusammenbauen */
    strcpy(filename, PathDeviceDir);
-   Tools_PathAdd( filename, cDevType);
+   if (!Tools_PathAddSized(filename, sizeof(filename), cDevType) ||
+       strlen(filename) + sizeof(".bin") > sizeof(filename)) return -1;
    strcat(filename,".bin");
 
    //Open binary chahhel list file
@@ -357,27 +360,17 @@ SHARED_FUNCTION int TRepository_LoadChannelList(char * cDevType,
       //get file size
       iFileSize = Tools_GetFileSize( fd );
 
-      /* "Versionskennung" lesen */
-      fread( &iVersion, 1, sizeof(iVersion), fd );
-      iFileSize -= sizeof(iVersion);
-
-      //get buffer for the channel list
-      Buffer = os_malloc( iFileSize );
-      //Version Magic must be "10" for YASDI, "3" for SDC 
-      if (iVersion == 10 || iVersion == 3)
+      if (iFileSize <= 1 || fread(&iVersion, 1, 1, fd) != 1 ||
+          (iVersion != 10 && iVersion != 3)) { fclose(fd); return -1; }
+      iFileSize--;
+      Buffer = os_malloc(iFileSize);
+      if (Buffer && fread(Buffer, 1, iFileSize, fd) == (size_t)iFileSize)
       {
-         //open channel list and parse it
-         iFileSize = fread( Buffer, 1, iFileSize, fd );
-         ires = 0; /* alles ok*/
          *ChanListStruct = Buffer;
          *BufferSize = iFileSize;
+         ires = 0;
       }
-      else
-      {
-         ires = -1;
-         Buffer = NULL;
-         os_free( Buffer );
-      }
+      else os_free(Buffer);
 
       fclose(fd);
       return ires;

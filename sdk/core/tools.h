@@ -28,6 +28,7 @@ SHARED_FUNCTION BOOL Tools_StartsWith (const char *sz, const char *key);
 
 //Path functions...
 SHARED_FUNCTION void Tools_PathAdd(char * Dst, char * Src);
+SHARED_FUNCTION BOOL Tools_PathAddSized(char *dst, size_t capacity, const char *src);
 SHARED_FUNCTION BOOL Tools_PathIsRelativ(char * str);
 SHARED_FUNCTION int  Tools_PathExtractPath(char * cPathFile, char * DestString, int MaxStrSize);
 SHARED_FUNCTION int  Tools_PathExtractFile(char * cPathFile, char * DestString, int MaxStrSize);

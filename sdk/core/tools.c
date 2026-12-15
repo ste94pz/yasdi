@@ -104,11 +104,22 @@ SHARED_FUNCTION void Tools_PathAdd(char * Dst, char * Src)
 	strcat(Dst, Src);
 }
 
+/* Return failure without modifying dst if the complete path will not fit. */
+SHARED_FUNCTION BOOL Tools_PathAddSized(char *dst, size_t capacity, const char *src)
+{
+   size_t n = strlen(dst), m = strlen(src);
+   size_t sep = n && m && dst[n-1] != PATH_DELIM && src[0] != PATH_DELIM;
+   if (n >= capacity || sep + m >= capacity - n) return FALSE;
+   if (sep) dst[n++] = PATH_DELIM;
+   memcpy(dst + n, src, m + 1);
+   return TRUE;
+}
+
 SHARED_FUNCTION BOOL Tools_PathIsRelativ(char * str)
 {
    assert(str);
    return ((str[0]!=PATH_DELIM) &&   //bei Unix
-             (str[1]!=':'));  //bei Windows
+             (!str[0] || str[1]!=':'));  //bei Windows
 }
 
 
@@ -144,12 +155,13 @@ SHARED_FUNCTION int Tools_PathExtractPath(char * DestString, char * cPathFile,
          break;
       }
    }
-   DestString[0]=0;
-   if (ptr)
-   {
-      strncpy(DestString, cPathFile, min(MaxStrSize,(int)(ptr - cPathFile)));
-   }
-   return strlen(DestString);
+   if (MaxStrSize < 0) return 0;
+   size_t n = ptr ? (size_t)(ptr - cPathFile) : 0;
+   if (ptr == cPathFile) n = 1; /* preserve root directory */
+   if (n > (size_t)MaxStrSize) n = MaxStrSize;
+   memcpy(DestString, cPathFile, n);
+   DestString[n] = 0;
+   return (int)n;
 }
 
 
@@ -181,21 +193,13 @@ SHARED_FUNCTION int Tools_PathExtractFile(char * DestString, char * cPathFile,
          break;
       }
    }
-   DestString[0]=0;
-   if (ptr && (strlen(ptr)>1))
-   {
-      //Copy all chars after lhe last '\'
-      strncpy(DestString, ptr + 1, min(MaxStrSize,(int)strlen(ptr)));
-   }
-
-   //if no PATH_DELIM is in path, it's an relativ path. The whole string is
-   //the file (relativ path)
-   if (strlen(cPathFile)>0 && strlen(DestString) == 0)
-   {
-      strncpy(DestString, cPathFile, min(MaxStrSize,(int)strlen(cPathFile)));
-   }
-
-   return strlen(DestString);
+   if (MaxStrSize < 0) return 0;
+   const char *file = ptr ? ptr + 1 : cPathFile;
+   size_t n = strlen(file);
+   if (n > (size_t)MaxStrSize) n = MaxStrSize;
+   memcpy(DestString, file, n);
+   DestString[n] = 0;
+   return (int)n;
 }
 
 
@@ -329,13 +333,14 @@ SHARED_FUNCTION int Tools_CopyValuesFromSMADataBuffer(TVirtBuffer * dst,
       case WORD_VALUES:  realSize=2; break;
       case DWORD_VALUES: realSize=4; break;
       case FLOAT_VALUES: realSize=4; break;
-      default: assert(0);
+      default: return -3;
    }
    
    //Genug Platz fur die Kopierfunktion?
-   if (!(dst->size >= valCount*realSize))
+   if (valCount < 0 || !dst || !src) return -3;
+   if (dst->size < 0 || valCount > dst->size / realSize)
       return -1; //out of memory in destination
-   if (!(src->size >= valCount*realSize))
+   if (src->size < 0 || valCount > src->size / realSize)
       return -2; //out of memory in source
 
    src->size -= valCount*realSize;
@@ -398,13 +403,14 @@ SHARED_FUNCTION int Tools_CopyValuesToSMADataBuffer(TVirtBuffer * dst,
       case WORD_VALUES:  realSize=2; break;
       case DWORD_VALUES: realSize=4; break;
       case FLOAT_VALUES: realSize=4; break;
-      default: assert(0);
+      default: return -3;
    }
    
    //Genug Platz fur die Kopierfunktion?
-   if (!(dst->size >= valCount*realSize))
+   if (valCount < 0 || !dst || !src) return -3;
+   if (dst->size < 0 || valCount > dst->size / realSize)
       return -1; //out of memory in destination
-   if (!(src->size >= valCount*realSize))
+   if (src->size < 0 || valCount > src->size / realSize)
       return -2; //out of memory in source
    
    src->size -= valCount*realSize;
