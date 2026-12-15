@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=docker.io/alpine:3.15.4
+ARG BASE_IMAGE=docker.io/alpine:3.23
 FROM $BASE_IMAGE as build
 
 ENV YASDI_SRC /yasdi

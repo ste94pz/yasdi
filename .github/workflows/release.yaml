@@ -2,45 +2,36 @@ name: Build and publish container images
 on:
   release:
     types: [published]
-
-env:
-  REGISTRY_REPOSITORY: ghcr.io/konstantinblaesi
-  REGISTRY_IMAGE: yasdi
-
+permissions:
+  contents: read
+  packages: write
 jobs:
-  build-and-publish:
-    name: Build and publish container image
+  publish:
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        arch: [amd64, arm64]
-        containerFile: [alpine, debian]
-    runs-on: ubuntu-latest
-    environment: github
-
+        distro: [alpine, debian]
     steps:
-      - uses: actions/checkout@v2
-
-      - name: Install qemu
-        if: ${{ matrix.arch == 'arm64' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-user-static
-
-      - name: Build image
-        id: build-image
-        uses: redhat-actions/buildah-build@v2
+      - uses: actions/checkout@v4
+      - name: Determine registry image
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
-          image: ${{ env.REGISTRY_IMAGE }}
-          tags: ${{ matrix.containerFile }}-latest ${{ matrix.containerFile }}-${{ github.ref_name  }}
-          archs: ${{ matrix.arch }}
-          containerfiles: |
-            ./container/${{ matrix.containerFile }}.Containerfile
-
-      - name: Publish image
-        uses: redhat-actions/push-to-registry@v2
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
         with:
-          image: ${{ steps.build-image.outputs.image }}
-          tags: ${{ steps.build-image.outputs.tags }}
-          registry: ${{ env.REGISTRY_REPOSITORY }}
-          username: ${{ secrets.GH_USER }}
-          password: ${{ secrets.GH_TOKEN }}
+          context: .
+          file: container/${{ matrix.distro }}.Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ matrix.distro }}-latest
+            ${{ steps.image.outputs.name }}:${{ matrix.distro }}-${{ github.ref_name }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

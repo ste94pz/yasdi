@@ -1,0 +1,65 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, cc: gcc, mode: Debug, trace: ON }
+          - { os: ubuntu-24.04, cc: clang, mode: Release, trace: OFF }
+          - { os: ubuntu-24.04-arm, cc: gcc, mode: Debug, trace: ON }
+          - { os: ubuntu-24.04-arm, cc: gcc, mode: Release, trace: OFF }
+          - { os: macos-15-intel, cc: clang, mode: Debug, trace: ON }
+          - { os: macos-15-intel, cc: clang, mode: Release, trace: OFF }
+          - { os: macos-15, cc: clang, mode: Debug, trace: ON }
+          - { os: macos-15, cc: clang, mode: Release, trace: OFF }
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S sdk/projects/generic-cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.mode }} -DYASDI_UNITTEST=ON -DYASDI_DEBUG_OUTPUT=${{ matrix.trace }}
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+      - run: cmake --install build --prefix "$RUNNER_TEMP/yasdi"
+      - run: python3 sdk/testunits/install_smoke.py "$RUNNER_TEMP/yasdi"
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          cmake -S sdk/projects/generic-cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug -DYASDI_UNITTEST=ON -DYASDI_DEBUG_OUTPUT=ON
+          -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+  alpine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker run --rm -v "$PWD:/src:ro" alpine:3.23 sh -ec '
+            apk add --no-cache build-base cmake python3
+            cmake -S /src/sdk/projects/generic-cmake -B /tmp/build -DCMAKE_C_FLAGS=-DLIBC_MUSL -DYASDI_UNITTEST=ON -DYASDI_DEBUG_OUTPUT=ON
+            cmake --build /tmp/build --parallel 2
+            ctest --test-dir /tmp/build --output-on-failure'
+  mingw:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - run: cmake -G Ninja -S sdk/projects/generic-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DYASDI_DEBUG_OUTPUT=ON
+      - run: cmake --build build --parallel 2
+      - run: cmake --install build --prefix install
