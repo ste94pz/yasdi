@@ -93,6 +93,8 @@ typedef struct
 /* Public Functions */
 SHARED_FUNCTION void TSMAData_constructor( void );
 SHARED_FUNCTION void TSMAData_destructor( void );
+/* Caller must stop the scheduler before cancelling outstanding requests. */
+SHARED_FUNCTION void TSMAData_CancelPendingRequests(void);
 SHARED_FUNCTION void TSMAData_AddIORequest( TIORequest * req );
 SHARED_FUNCTION void TSMAData_AddPaketListener( TPacketRcvListener * listener );
 SHARED_FUNCTION void TSMAData_SendPacket( WORD Dest, WORD Source, BYTE Cmd,

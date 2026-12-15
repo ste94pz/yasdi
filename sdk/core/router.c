@@ -86,8 +86,9 @@ void TRouter_constructor()
 
 void TRouter_destructor()
 {
-   //free all routeinfos...
+   TRouter_ClearTable();
    TMemPool_Free(&pooledEntries);
+   os_thread_MutexDestroy(&LookupTable.Mutex);
 }
 
 

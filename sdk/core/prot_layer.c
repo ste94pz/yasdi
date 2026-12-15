@@ -222,6 +222,8 @@ void TProtLayer_Destructor()
    }
 
    CLEARLIST(&FrameListener);
+   os_thread_MutexDestroy(&FrameListener.Mutex);
+   os_thread_MutexDestroy(&ProtocolMap.Mutex);
 }
 
 

@@ -102,14 +102,20 @@ void TStatisticWriter_Constructor( void )
    if (strlen(OutputFile)>0)
    {
       /* create new Task for output... */
+      TTask_Init(&OutputTask);
        OutputTask.TaskFunc = TStatisticWriter_WriterTask;
       TTask_SetTimeInterval( &OutputTask, 3 ); /* activate all 3 seconds*/
       TSchedule_AddTask( &OutputTask );
    }
 }
 
-void TStatisticWriter_Destructor( void )
+void TStatisticWriter_Destructor(void)
 {
+   TStatisticEntry *entry;
+   while (ISELEMENTVALID(entry = (TStatisticEntry *)GETFIRST(&StatisticList)))
+   { REMOVE(&entry->Node); os_free(entry); }
+   os_thread_MutexDestroy(&StatisticList.Mutex);
+
 }
 
 

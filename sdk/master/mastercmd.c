@@ -129,9 +129,7 @@ TMasterCmdResult TMasterCmd_WaitFor( TMasterCmdReq * me )
    /* Wenn kein Scheduling stattfindet, dann nicht mehr warten */
    while( !atomic_load_explicit(&me->isResultValid, memory_order_acquire) && TSchedule_IsScheduling() )
    {
-      #ifdef YASDI_NO_THREADS
-      TSchedule_MainExecute();
-      #endif
+      if (!TSchedule_UsesWorkerThread()) TSchedule_MainExecute();
    
       os_thread_sleep( YASDI_SCHEDULER_DELAY_TIME );
    }
@@ -165,9 +163,16 @@ void TMasterCmdFactory_Init( void )
 
 void TMasterCmdFactory_Destroy( void )
 {
+   TMasterCmdReq *mc;
+   while (ISELEMENTVALID(mc = (TMasterCmdReq *)GETFIRST(&unusedMasterCmdList)))
+   {
+      REMOVE(&mc->Node);
+      TMasterCmd_Destructor(mc);
+   }
+   os_thread_MutexDestroy(&unusedMasterCmdList.Mutex);
 }
 
-static int usedcmd=0;
+static _Atomic int usedcmd=0;
 TMasterCmdReq * TMasterCmdFactory_GetMasterCmd( TMasterCmdType cmd )
 {
    TMasterCmdReq * mc= NULL;

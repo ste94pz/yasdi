@@ -122,10 +122,20 @@ void TNetPacketManagement_Init( void )
    TMinQueue_Init( &unsedPacketsQueue );
 }
 
-void TNetPacketManagement_Destructor( void )
+void TNetPacketManagement_Destructor(void)
 {
-
-   
+   struct TNetPacket *packet;
+   TNetPacketFrag *frag;
+   while ((packet = (struct TNetPacket *)TMinQueue_GetMsg(&unsedPacketsQueue)) != NULL)
+      TNetPacket_Destructor(packet);
+   while (ISELEMENTVALID(frag = (TNetPacketFrag *)GETFIRST(&unusedFragments)))
+   {
+      REMOVE(&frag->Node);
+      TNetPacketFrag_Destructor(frag);
+   }
+   unusedFragmentsCount = 0;
+   os_thread_MutexDestroy(&unusedFragments.Mutex);
+   os_thread_MutexDestroy(&unsedPacketsQueue.messageQueue.Mutex);
 }
 
 

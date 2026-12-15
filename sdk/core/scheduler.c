@@ -107,7 +107,13 @@ SHARED_FUNCTION void TSchedule_Destructor()
    YASDI_DEBUG((0,"TSchedule_destructor()\n"));
 
    TSchedule_StopScheduling();
+   CLEARLIST(&TaskList);
+   CLEARLIST(&TimerList);
+   os_thread_MutexDestroy(&TaskList.Mutex);
+   os_thread_MutexDestroy(&TimerList.Mutex);
 }
+
+SHARED_FUNCTION BOOL TSchedule_UsesWorkerThread(void) { return bThreadSupport; }
 
 SHARED_FUNCTION void TSchedule_DoScheduling()
 {

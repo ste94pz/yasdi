@@ -79,16 +79,22 @@ void TFrag_Constructor()
                    ********************************************************
                    PRUESSING, 28.01.2002, 1.0, Created
 **************************************************************************/
-void TFrag_Destructor()
+void TFrag_Clear(void)
 {
-   TFracPktEntry * CurEntry;
-   foreach_f( &PktQueue, CurEntry )
+   TFracPktEntry *entry;
+   while (ISELEMENTVALID(entry = (TFracPktEntry *)GETFIRST(&PktQueue)))
    {
-      TMinTimer_Stop( &CurEntry->Timer );
-      REMOVE( &CurEntry->Node );
-      os_free( CurEntry->Buffer );
-      os_free( CurEntry );
+      TMinTimer_Stop(&entry->Timer);
+      REMOVE(&entry->Node);
+      os_free(entry->Buffer);
+      os_free(entry);
    }
+}
+
+void TFrag_Destructor(void)
+{
+   TFrag_Clear();
+   os_thread_MutexDestroy(&PktQueue.Mutex);
 }
 
 /**************************************************************************

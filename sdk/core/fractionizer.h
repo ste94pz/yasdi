@@ -40,6 +40,7 @@ TFracPktEntry * TFrag_FindQueuedPacket( struct TSMADataHead * SmaDataHead );
 BOOL TFrag_ReceivePaket( struct TSMADataHead * SmaDataHead );
 void TFrag_Constructor(void);
 void TFrag_Destructor(void);
+void TFrag_Clear(void);
 BOOL TFrag_MustBeFractionized(WORD DestAddr, DWORD PacketSize);
 void TFrag_SendPacketFractionized(WORD Dest,
 	  				                   WORD Source,

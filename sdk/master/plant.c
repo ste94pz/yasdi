@@ -434,6 +434,12 @@ int TPlant_StoreChanList( BYTE * Buffer, DWORD BufferSize, char * DevType)
 	/* Kontrolliere die Kanalliste, ob diese gueltig ist.... */
 	TempChanList = TChanList_Constructor();
 	iRes = TPlant_ScanChanInfoBuf(Buffer, BufferSize, TempChanList );
+   {
+      TChannel *chan;
+      int i;
+      FOREACH_CHANNEL(i, TempChanList->ChanList, chan, NULL)
+         TChanFactory_FreeChannel(chan);
+   }
 	TChanList_Destructor( TempChanList );
 	if (iRes < 0)
 	{
@@ -724,8 +730,18 @@ int TPlant_CreateChannels(TNetDevice * dev)
    if (TRepository_LoadChannelList(TNetDevice_GetType( dev ), &Buffer, &iFileSize)==0)
    {
       /* prima hat geklappt... */
-      dev->ChanList = TChanList_Constructor();
-      iRes = TPlant_ScanChanInfoBuf(Buffer, iFileSize, dev->ChanList );
+      TChanList *newList = TChanList_Constructor();
+      iRes = TPlant_ScanChanInfoBuf(Buffer, iFileSize, newList);
+      TChanList *discard = newList;
+      if (iRes == 0) { discard = dev->ChanList; dev->ChanList = newList; }
+      if (discard)
+      {
+         TChannel *chan;
+         int i;
+         FOREACH_CHANNEL(i, discard->ChanList, chan, NULL)
+            TChanFactory_FreeChannel(chan);
+         TChanList_Destructor(discard);
+      }
 
       /*
       ** Die Fkt "TRepository_LoadChannelList" hat im Erfolgsfall Speicher fuer die

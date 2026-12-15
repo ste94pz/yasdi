@@ -430,36 +430,45 @@ void TSMADataMaster_InitTimeouts(TSMADataMaster * master)
 
 }
 
-void TSMADataMaster_Destructor()
+static void cancel_master_commands(void)
 {
-   //TMasterAsyncObservers_Free();
-   
-	//Master.IOReq.OnReceived = NULL;
-	//Master.IOReq.OnEnd      = NULL;
-	//TDeviceList_Destructor( Master.NewFoundDevList );
-}
-
-void TSMADataMaster_Reset()
-{
-   TMasterCmdReq * mcr;
-
-   YASDI_DEBUG((VERBOSE_MASTER, "TSMADataMaster::Reset()\n"));
-
-   /* Die zu verwendenen Timeouts einstellen */
-   TSMADataMaster_InitTimeouts( &Master );
-
-   /* Alle evtl. laufenden Masterkommandos abbrechen */
-   while((mcr = (TMasterCmdReq*)TMinQueue_GetMsg(&Master.MasterCmdQueue)) != NULL )
+   TMasterCmdReq *mc;
+   TSMAData_CancelPendingRequests();
+   while ((mc = (TMasterCmdReq *)TMinQueue_GetMsg(&Master.MasterCmdQueue)) != NULL)
    {
-      TSMADataMaster_CmdEnds(mcr, MCS_ABORT);      
+      mc->Result = MCS_ABORT;
+      if (mc->OnEnd) mc->OnEnd(mc);
+      else atomic_store_explicit(&mc->isResultValid, TRUE, memory_order_release);
    }
-
-   //clea the smadata1 route cache...
-   TRouter_ClearTable();
-
-   YASDI_DEBUG((VERBOSE_MASTER, "TSMADataMaster::Reset() ends...\n"));
+   while (ISELEMENTVALID(mc = (TMasterCmdReq *)GETFIRST(&Master.WorkingCmdQueue)))
+   {
+      REMOVE(&mc->Node);
+      mc->Result = MCS_ABORT;
+      if (mc->OnEnd) mc->OnEnd(mc);
+      else atomic_store_explicit(&mc->isResultValid, TRUE, memory_order_release);
+   }
+   Master.iCurrMCinProgress = 0;
 }
 
+void TSMADataMaster_Destructor(void)
+{
+   TAPIEventListenerListEntry *entry;
+   cancel_master_commands();
+   TSMAData_RemEventListener(&MasterEventListener);
+   while (ISELEMENTVALID(entry = (TAPIEventListenerListEntry *)GETFIRST(&APIEventListnerList)))
+   { REMOVE(&entry->node); os_free(entry); }
+   TMasterCmdFactory_Destroy();
+   os_thread_MutexDestroy(&APIEventListnerList.Mutex);
+   os_thread_MutexDestroy(&Master.MasterCmdQueue.messageQueue.Mutex);
+   os_thread_MutexDestroy(&Master.WorkingCmdQueue.Mutex);
+}
+
+void TSMADataMaster_Reset(void)
+{
+   cancel_master_commands();
+   TSMADataMaster_InitTimeouts(&Master);
+   TRouter_ClearTable();
+}
 
 void TSMADataMaster_OnExecute()
 {
@@ -827,10 +836,8 @@ void TSMADataMaster_DoMasterCmds( void )
       ADDTAIL(&Master.WorkingCmdQueue, &cmdreq->Node);
       
       //set new state of the master command (aktivate it)...
-      TSMADataCmd_ChangeState(cmdreq, NewState); 
-      
-      //one command more in progress
       Master.iCurrMCinProgress++;
+      TSMADataCmd_ChangeState(cmdreq, NewState);
       
       //check for next master command...
    }

@@ -73,6 +73,7 @@ SHARED_FUNCTION void TSchedule_Destructor( void );
 SHARED_FUNCTION void TSchedule_DoScheduling( void );
 SHARED_FUNCTION void TSchedule_StopScheduling( void );
 SHARED_FUNCTION BOOL TSchedule_IsScheduling( void );
+SHARED_FUNCTION BOOL TSchedule_UsesWorkerThread(void);
 SHARED_FUNCTION BOOL TSchedule_AddTask( TTask * );
 SHARED_FUNCTION void TSchedule_RemTask( TTask * );
 SHARED_FUNCTION void TSchedule_AddTimer( TMinTimer * );

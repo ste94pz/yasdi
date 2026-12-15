@@ -58,180 +58,27 @@ void printList(void);
 //An pointer to an zero string...
 static char NULLSTRING[1]={0};
 
-//An Map with all created channels ...
-static TMap * globalChannelList=NULL;
-
-//An dummy channel. Needed for searching channels...
-static TChannel * blaupauseKanal=NULL;
-
-//An memory pool which where used when allocating new channels...
-//static TMemPool mempool;
-
 const char ENERGYCHANNELNAME[] = "E-Tag";
 
-
-/**************************************************************************
-***** IMPLEMENTATION ******************************************************
-**************************************************************************/
-
-//compare function for channel handle map
-int compareChannels(const void * e1, const void * e2)
+/* Channel sharing was disabled upstream because gain/offset were not part
+ * of the comparison. Keep individual ownership, without a stale global map. */
+void TChanFactory_Init(void) { }
+TChannel * TChanFactory_GetChannel(BYTE Index, WORD cType, WORD nType,
+                                   WORD Level, char *name, char *unit,
+                                   char *pStatText, int sizestattext)
 {
-   TChannel * c1, * c2;
-   TObjectHandle h1, h2;
-   assert(e1);
-   assert(e2);
-   POINTER_MUST_EVEN(e1);
-   POINTER_MUST_EVEN(e2);
-   
-   h1 = *(TObjectHandle*)e1;
-   h2 = *(TObjectHandle*)e2;
-   c1 = (TChannel*)TObjManager_GetRef(h1);
-   c2 = (TChannel*)TObjManager_GetRef(h2);
-   assert(c1);
-   assert(c2);
-   
-   //compare 2 channels...
-   return TChannel_Compare(c1,c2);
+   TChannel *chan = TChannel_Constructor(Index, cType, nType, Level,
+                                         name, unit, pStatText, sizestattext);
+   if (chan) chan->ref = 1;
+   return chan;
 }
 
-//!
-void TChanFactory_Init( void )
+void TChanFactory_FreeChannel(TChannel *chan)
 {
-   //init the memory pool for allocating new channels...
-   //TMemPool_Init(&mempool,50,MP_INFINITE_COUNT,sizeof(TChannel),false);
-   
-   //Build an Map with only TObjectHandles (is key AND value in both)
-   globalChannelList = TMap_Constructor(0,                       //size of key
-                                        sizeof(TObjectHandle),   //size of value
-                                        50,                     //max count of elements
-                                        compareChannels); 
-   
-   //add an dummy channel for later: Needed to compare channels because
-   //the map contains only handles not pointers..
-   blaupauseKanal = TChannel_Constructor(0,0,0,0,NULLSTRING,NULLSTRING,NULL,0);
+   if (chan && --chan->ref <= 0) TChannel_Destructor(chan);
 }
 
-TChannel * TChanFactory_GetChannel(BYTE Index, WORD cType, WORD nType, 
-                                   WORD Level, char * name, char * unit,
-                                   char * pStatText, int sizestattext)
-{
-   TObjectHandle * pHandle;
-   char n[17]={0};
-   char u[9]={0};
-   
-   if (!globalChannelList)
-      TChanFactory_Init();
-   
-   //init the Blaupause Object to search for...
-
-   
-   //build an comparable channel
-   //(trim all strings!!!!!)
-   memcpy(n, name, strnlen(name, sizeof(n)-1));
-   Trim(n,strlen(n));
-   memcpy(u, unit, strnlen(unit, sizeof(u)-1));
-   Trim(u,strlen(u));
-   blaupauseKanal->wCType = cType;
-   blaupauseKanal->bCIndex= Index;
-   blaupauseKanal->wNType = nType;
-   blaupauseKanal->wLevel = Level;
-   blaupauseKanal->Name   = n;
-   blaupauseKanal->CUnit  = u;
-   blaupauseKanal->StatText = pStatText;
-   blaupauseKanal->bStatTextCnt = sizestattext;
-   
-   
-   //Search an identical channel...
-   //pHandle = (TObjectHandle*)TMap_Find( globalChannelList, &blaupauseKanal->Handle );
-   //POINTER_MUST_EVEN(pHandle);
-   
-   //bug: offset und factor werden nicht verglichen: daher kommt es bei unterschiedlichen
-   //geraetetypen zu problemen
-   pHandle = NULL;
-
-   //Search an identical channel (to save memory)...
-
-   //bug: sharing of channels between different devices does not work in certain cases:
-   //Offset and factor not compaired, must be still fixed
-   //Must be real fixed in near future...currently only an workaround
-   //HP040108
-   pHandle = NULL;
-   //pHandle = (TObjectHandle*)TMap_Find( globalChannelList, &blaupauseKanal->Handle );
-   //POINTER_MUST_EVEN(pHandle);
-   if (pHandle)
-   {
-      TChannel * chan;
-      //found an identical channel...
-      //YASDI_DEBUG((VERBOSE_MASTER,"TChanFactory_GetChannel: Sharing Channel '%s'\n",n));
-      chan = (TChannel*) TObjManager_GetRef(*pHandle);
-      POINTER_MUST_EVEN(chan);
-      assert(chan);
-      chan->ref++; //one more reference to it...
-      return chan;
-   }
-   else
-   {
-      //no channel with same items found. Create an new one...
-      TChannel * chan = TChannel_Constructor(Index, cType, nType, Level, name, unit, pStatText, sizestattext);
-      POINTER_MUST_EVEN(chan);
-      POINTER_MUST_EVEN(&chan->Handle);
-      TMap_Add(globalChannelList,&chan->Handle,&chan->Handle);
-      chan->ref++; //one more reference to it...
-      return chan;
-   }
-}
-
-void TChanFactory_FreeChannel(struct _TChannel * chan)
-{
-   assert(chan);
-   chan->ref--;
-   if (chan->ref <= 0)
-   {
-      POINTER_MUST_EVEN(&chan->Handle);
-      //ok remove the channel, no longer used...remove handle from list...
-      TMap_Remove( globalChannelList, &chan->Handle );
-      TChannel_Destructor(chan);
-   }
-}
-
-void TChanFactory_UnitTest( void )
-{
-   /*
-   int i;
-   for(i=0;i< 100;i++)
-   {
-      TChanFactory_GetChannel(i,2,3,4,"a","b");
-   }
-   
-   for(i=0; i< globalChannelList->curCountElements; i++)
-   {
-      TObjectHandle * ph = globalChannelList->mapfield + i*sizeof(TObjectHandle);
-      TChannel * chan = TObjManager_GetRef(*ph);
-      printf("%d: %s\n", i, chan->Name);
-   }
-    */
-   
-   /*TChannel * c1 = TChanFactory_GetChannel(1,3,3,4,"a","b");
-   TChannel * c2 = TChanFactory_GetChannel(5,6,7,8,"c",NULLSTRING);
-   TChannel * c3 = TChanFactory_GetChannel(1,3,3,4,"a","b");*/
-}
-
-/*
-void printList(void )
-{
-   int i;
-   for(i=0; i< globalChannelList->curCountElements; i++)
-   {
-      TObjectHandle * ph = (TObjectHandle *)(globalChannelList->mapfield + i*sizeof(TObjectHandle));
-      TChannel * chan = TObjManager_GetRef(*ph);
-      printf("%d: %s\n", i, chan->Name);
-   }
-}
-*/
-
-
-
+void TChanFactory_UnitTest(void) { }
 
 //################# TChannel ###################################################
 

@@ -163,9 +163,9 @@ SHARED_FUNCTION void TSMAData_constructor()
    INITLIST( &IORequestList );
    //os_thread_MutexInit(&IORequestList.Mutex);
    INITLIST( &PacketRcvListener );
-   os_thread_MutexInit(&PacketRcvListener.Mutex);
+
    INITLIST( &EventListener );
-   os_thread_MutexInit(&EventListener.Mutex);
+
    
    //init queues...      
    TMinQueue_Init( &EventQueue );
@@ -219,32 +219,50 @@ SHARED_FUNCTION void TSMAData_constructor()
                    ********************************************************
                    PRUESSING, 03.05.2001, 1.0, Created
 **************************************************************************/
+SHARED_FUNCTION void TSMAData_CancelPendingRequests(void)
+{
+   TIORequest *req;
+   struct TNetPacket *frame;
+   while ((req = (TIORequest *)TMinQueue_GetMsg(&NewIORequestQueue)) != NULL)
+      req->Status = RS_TIMEOUT;
+   while (ISELEMENTVALID(req = (TIORequest *)GETFIRST(&IORequestList)))
+   {
+      REMOVE(&req->Node);
+      TMinTimer_Stop(&req->Timer);
+      req->Status = RS_TIMEOUT;
+   }
+   TDefrag_Clear();
+   TFrag_Clear();
+   while ((frame = (struct TNetPacket *)TMinQueue_GetMsg(&SendFrameQueue)) != NULL)
+      TNetPacketManagement_FreeBuffer(frame);
+}
+
 SHARED_FUNCTION void TSMAData_destructor()
 {
-   // delete scheduler
-   TSchedule_Destructor();
-
-   // Set all drivers offline...
+   TMiscListElem *elem;
+   TGenDriverEvent *event;
+   TSchedule_StopScheduling();
+   TSMAData_CancelPendingRequests();
    TDriverLayer_SetAllDriversOffline();
-
-   //delete packet Router object...
    TRouter_destructor();
-
-   // delete driver layer object...
-   TDriverLayer_Destructor();
-
-   //delete Protocoll Layer
+   TDefrag_Destructor();
+   TFrag_Destructor();
    TProtLayer_Destructor();
-
-   /* Defractionizer Objekt erzeugen...*/
-   TDefrag_Constructor();
-
-   /* delete Defractionizer...*/
-   TFrag_Constructor();
-
-   TMinQueue_RemoveAll(&SendFrameQueue);
-   CLEARLIST( &IORequestList );
-   CLEARLIST( &PacketRcvListener );
+   TDriverLayer_Destructor();
+   while ((event = (TGenDriverEvent *)TMinQueue_GetMsg(&EventQueue)) != NULL)
+      TMemPool_FreeElem(&EventMemPool, event);
+   TMemPool_Free(&EventMemPool);
+   while (ISELEMENTVALID(elem = (TMiscListElem *)GETFIRST(&PacketRcvListener)))
+   { REMOVE(&elem->Node); os_free(elem); }
+   while (ISELEMENTVALID(elem = (TMiscListElem *)GETFIRST(&EventListener)))
+   { REMOVE(&elem->Node); os_free(elem); }
+   os_thread_MutexDestroy(&PacketRcvListener.Mutex);
+   os_thread_MutexDestroy(&EventListener.Mutex);
+   os_thread_MutexDestroy(&IORequestList.Mutex);
+   os_thread_MutexDestroy(&EventQueue.messageQueue.Mutex);
+   os_thread_MutexDestroy(&SendFrameQueue.messageQueue.Mutex);
+   os_thread_MutexDestroy(&NewIORequestQueue.messageQueue.Mutex);
+   TSchedule_Destructor();
 }
 
 /**************************************************************************

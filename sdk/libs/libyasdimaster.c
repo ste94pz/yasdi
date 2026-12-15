@@ -752,8 +752,8 @@ static void GetValueSyncCallback(struct _TMasterCmdReq * mc)
    mc = NULL;
 
    //timeout?
-   if (CmdState == MCS_TIMEOUT)
-      ires = YE_TIMEOUT; //timeout
+   if (CmdState != MCS_SUCCESS)
+      ires = YE_TIMEOUT; //timeout or cancellation
 
    //channel value valid? Maybe device or channel is removed in the meantime..
    //check this before
@@ -1402,6 +1402,7 @@ SHARED_FUNCTION BOOL DoFreeze(BOOL bFreeze)
 SHARED_FUNCTION void yasdiReset()
 {
    BOOL bMainThreadFreeze;
+   if (!bIsMasterLibInit) return;
    BOOL bWasInited = bIsMasterLibInit; //Save state of the API
    bIsMasterLibInit = false; //in the meantime set API to shutdown 
 
@@ -1410,11 +1411,10 @@ SHARED_FUNCTION void yasdiReset()
    //stop scheduling
    bMainThreadFreeze = TSchedule_Freeze( true );
 
-   /* remove all devices */
-   TPlant_Clear();
-
-   /* Master reinitalize */
+   bStopDevDetection = TRUE;
    TSMADataMaster_Reset();
+   DevDetectionReq = NULL;
+   TPlant_Clear();
 
    //Start workder thread again if it was created....
    TSchedule_Freeze( bMainThreadFreeze );
@@ -1446,7 +1446,7 @@ SHARED_FUNCTION int yasdiMasterInitialize(const char * iniFile,
    {
       /* Initialisiere die Yasdi-Library, Parameter durchreichen... */
       iRes = yasdiInitialize(iniFile, pDriverNum);
-      if (iRes == -2) return iRes;
+      if (iRes != 0) { if (iRes != -2) yasdiShutdown(); return iRes; }
 
       YASDI_DEBUG(( VERBOSE_MESSAGE,
                     "YASDI Master Library V" LIB_YASDI_VERSION_FULL " (%s)\n"
@@ -1459,7 +1459,9 @@ SHARED_FUNCTION int yasdiMasterInitialize(const char * iniFile,
       BOOL wasFrozen = TSchedule_Freeze(TRUE);
 
       /* Anlage-Objekt initialisieren... */
+      TObjManager_Constructor();
       TPlant_Constructor();
+      TSecurity_SetNewAccessLevel("user", "");
 
       /* Den Master initialisieren und starten */
       TSMADataMaster_Constructor();
@@ -1495,12 +1497,13 @@ SHARED_FUNCTION void yasdiMasterShutdown( void )
       //signal that yasdi is now shutdown...
       bIsMasterLibInit = false;
 
-      /* Yasdi runterfahren... */
-      yasdiShutdown();
-
-      /* shutdown master... */
+      TSchedule_StopScheduling();
+      bStopDevDetection = TRUE;
       TSMADataMaster_Destructor();
+      DevDetectionReq = NULL;
       TPlant_Destructor();
+      TObjManager_Destructor();
+      yasdiShutdown();
 
       YASDI_DEBUG(( VERBOSE_MESSAGE, "YASDI Master Library is down now.\n"));
    }

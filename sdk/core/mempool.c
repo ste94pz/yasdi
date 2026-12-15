@@ -99,6 +99,8 @@ void TMemPool_Free(TMemPool * me)
    
    //Free the bloc of pre allocated elements...
    os_free( me->preAllocElems );
+   me->preAllocElems = NULL;
+   os_thread_MutexDestroy(&me->poolList.Mutex);
 }
 
 /*

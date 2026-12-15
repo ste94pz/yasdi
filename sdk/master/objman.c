@@ -78,7 +78,9 @@ void TObjManager_Destructor()
 	{
 		os_free( HandleMap );
 		HandleMap = NULL;
-	}	
+	}
+   HandleMaxCnt = 0;
+   HandleCurCnt = 0;
 }
 
 /**************************************************************************

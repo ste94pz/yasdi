@@ -148,9 +148,22 @@ void TDefrag_Constructor()
 
 }
 
-void TDefrag_Destructor()
+void TDefrag_Clear(void)
 {
-   
+   TFragQueue *entry;
+   while (ISELEMENTVALID(entry = (TFragQueue *)GETFIRST(&FragQueues)))
+   {
+      TMinTimer_Stop(&entry->Timer);
+      REMOVE(&entry->Node);
+      TNetPacketManagement_FreeBuffer(entry->BufferList);
+      os_free(entry);
+   }
+}
+
+void TDefrag_Destructor(void)
+{
+   TDefrag_Clear();
+   os_thread_MutexDestroy(&FragQueues.Mutex);
 }
 
 

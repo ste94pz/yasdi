@@ -54,6 +54,7 @@ TFragQueue * TDeFrag_FindFragQueue(  struct TSMADataHead * smadata  );
 /* Public functions */
 void TDefrag_Constructor( void );
 void TDefrag_Destructor( void );
+void TDefrag_Clear(void);
 struct TNetPacket * TDeFrag_Defrag(struct TSMADataHead * smadata,
                                    struct TNetPacket * frame,
                                    DWORD Flags,
