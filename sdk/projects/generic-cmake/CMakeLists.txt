@@ -236,7 +236,9 @@ if(APPLE)
    set_target_properties(yasdi PROPERTIES INSTALL_RPATH "${CMAKE_INSTALL_RPATH}")
 elseif(UNIX)
    set(CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib")
-   set_target_properties(yasdi PROPERTIES INSTALL_RPATH "${CMAKE_INSTALL_RPATH}")
+   set_target_properties(yasdi PROPERTIES
+      BUILD_RPATH "$ORIGIN"
+      INSTALL_RPATH "${CMAKE_INSTALL_RPATH}")
 endif()
 
 add_library(yasdimaster      SHARED ${yasdimaster_src} ${version_info_rc} )
@@ -263,19 +265,19 @@ SET_TARGET_PROPERTIES(yasdishell PROPERTIES LINKER_LANGUAGE C)
 if (YASDI_UNITTEST AND UNIX)
    add_executable(core_regression ../../testunits/core_regression.c)
    target_link_libraries(core_regression yasdi)
-   add_test(NAME core_regression COMMAND core_regression)
-   set_tests_properties(core_regression PROPERTIES ENVIRONMENT
-      "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;DYLD_FALLBACK_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>")
+   add_test(NAME core_regression COMMAND ${CMAKE_COMMAND} -E env
+      --unset=DYLD_LIBRARY_PATH --unset=DYLD_FALLBACK_LIBRARY_PATH
+      --unset=LD_LIBRARY_PATH $<TARGET_FILE:core_regression>)
    if (TARGET yasdi_drv_serial)
       add_executable(lifecycle_regression ../../testunits/lifecycle_regression.c)
       target_link_libraries(lifecycle_regression yasdimaster yasdi)
       if(TARGET yasdi_drv_ip)
          target_compile_definitions(lifecycle_regression PRIVATE YASDI_TEST_IP)
       endif()
-      add_test(NAME lifecycle_regression COMMAND lifecycle_regression)
+      add_test(NAME lifecycle_regression COMMAND ${CMAKE_COMMAND} -E env
+         --unset=DYLD_LIBRARY_PATH --unset=DYLD_FALLBACK_LIBRARY_PATH
+         --unset=LD_LIBRARY_PATH $<TARGET_FILE:lifecycle_regression>)
       set_tests_properties(lifecycle_regression PROPERTIES TIMEOUT 30)
-      set_tests_properties(lifecycle_regression PROPERTIES ENVIRONMENT
-         "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;DYLD_FALLBACK_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:yasdi>")
       find_package(Python3 REQUIRED COMPONENTS Interpreter)
       add_test(NAME serial_smoke COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/../../testunits/serial_smoke.py

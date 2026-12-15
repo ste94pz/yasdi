@@ -146,18 +146,15 @@ cmake --install build --prefix "$HOME/.local"
 "$HOME/.local/bin/yasdishell" "$HOME/.config/yasdi/yasdi.ini"
 ```
 
-On POSIX the executable and shared libraries use relative install search paths.
-When running directly from a build tree, use an explicit library path if
-needed (especially for modules loaded dynamically):
+On macOS and Linux, the executable and bundled drivers can also be run directly
+from the build tree without setting `DYLD_LIBRARY_PATH` or `LD_LIBRARY_PATH`:
 
 ```sh
-# Linux / other ELF systems
-LD_LIBRARY_PATH="$PWD/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  ./build/yasdishell /absolute/path/to/yasdi.ini
-# macOS
-DYLD_LIBRARY_PATH="$PWD/build${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
-  ./build/yasdishell /absolute/path/to/yasdi.ini
+./build/yasdishell /absolute/path/to/yasdi.ini
 ```
+
+The bundled drivers are located relative to the core library. Standard dynamic
+loader search paths remain available for separately installed modules.
 
 On Windows the DLLs and executable are installed in the same `bin` directory;
 use the MSYS2 UCRT64 terminal for the compiler runtime DLLs. For application

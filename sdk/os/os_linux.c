@@ -270,7 +270,17 @@ DLLHANDLE os_LoadLibrary(char * file)
    //if no shared lib extension, than add it..
    if(strstr(file, SHAREDLIB_EXT) == NULL)
       strcat(tmp, SHAREDLIB_EXT);
-   //printf("try to load lib '%s'\n", tmp);
+#ifdef __APPLE__
+   /* The built-in modules are installed next to libyasdi. dyld does not
+      consult LC_RPATH for an unqualified filename passed to dlopen. */
+   if (!strchr(tmp, '/'))
+   {
+      char local[sizeof(tmp) + sizeof("@loader_path/")];
+      snprintf(local, sizeof(local), "@loader_path/%s", tmp);
+      h = (DLLHANDLE)dlopen(local, RTLD_LAZY);
+      if (h) return h;
+   }
+#endif
    h = (DLLHANDLE)dlopen(tmp, RTLD_LAZY);
    return h;
 }

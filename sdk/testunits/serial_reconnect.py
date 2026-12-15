@@ -11,7 +11,7 @@ import time
 build = pathlib.Path(sys.argv[1]).resolve()
 env = os.environ.copy()
 for key in ('LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH'):
-    env[key] = str(build)
+    env.pop(key, None)
 
 with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as logs:
     root = pathlib.Path(work)

@@ -12,9 +12,8 @@ import time
 
 build = pathlib.Path(sys.argv[1]).resolve()
 env = os.environ.copy()
-for key in ('DYLD_LIBRARY_PATH', 'LD_LIBRARY_PATH'):
-    env[key] = str(build)
-env['DYLD_FALLBACK_LIBRARY_PATH'] = str(build)
+for key in ('DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH'):
+    env.pop(key, None)
 expected = bytes.fromhex('7e ff 03 40 41 00 00 00 00 80 00 06 d7 c0 7e')
 
 with tempfile.TemporaryDirectory() as work:
