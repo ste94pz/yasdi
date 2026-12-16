@@ -14,8 +14,6 @@ jobs:
           - { os: ubuntu-24.04-arm, cc: gcc, mode: Release, trace: OFF }
           - { os: macos-15-intel, cc: clang, mode: Debug, trace: ON }
           - { os: macos-15-intel, cc: clang, mode: Release, trace: OFF }
-          - { os: macos-15, cc: clang, mode: Debug, trace: ON }
-          - { os: macos-15, cc: clang, mode: Release, trace: OFF }
     runs-on: ${{ matrix.os }}
     env:
       CC: ${{ matrix.cc }}

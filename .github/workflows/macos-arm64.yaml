@@ -1,0 +1,22 @@
+name: macOS Apple Silicon
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, cc: clang, mode: Debug, trace: ON }
+          - { os: macos-15, cc: clang, mode: Release, trace: OFF }
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S sdk/projects/generic-cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.mode }} -DYASDI_UNITTEST=ON -DYASDI_DEBUG_OUTPUT=${{ matrix.trace }}
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+      - run: cmake --install build --prefix "$RUNNER_TEMP/yasdi"
+      - run: python3 sdk/testunits/install_smoke.py "$RUNNER_TEMP/yasdi"
